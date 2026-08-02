@@ -1,0 +1,19 @@
+import { useEffect, useMemo, useState } from "react";
+import { Pencil, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/primitives/button";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/primitives/dialog";
+import { formatAbsoluteDateTime, formatRelativeTime } from "@/lib/datetime";
+import { openDocument, removeDocument, renameDocument } from "@/store/document-actions";
+import { listDocuments, useDocumentLibraryStore } from "@/store/document-library";
+
+export function OpenDocumentDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const documents = useDocumentLibraryStore((state) => state.documents);
+  const activeId = useDocumentLibraryStore((state) => state.activeId);
+  const entries = useMemo(() => listDocuments(documents), [documents]);
+  const [selected, setSelected] = useState<string | null>(activeId);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+  useEffect(() => { if (open) setSelected(activeId ?? entries[0]?.id ?? null); }, [activeId, entries, open]);
+  return <><Dialog open={open} onOpenChange={onOpenChange}><DialogContent><DialogHeader><DialogTitle>Open Document</DialogTitle><DialogDescription>Pick a saved engraving document to open.</DialogDescription></DialogHeader><div className="max-h-[60vh] overflow-y-auto rounded-md border"><table className="w-full border-collapse text-sm"><thead className="sticky top-0 bg-muted/40 text-xs text-muted-foreground"><tr><th className="px-3 py-2 text-left">Title</th><th className="px-3 py-2 text-right">Last modified</th><th /></tr></thead><tbody>{entries.map((entry) => <tr key={entry.id} className={selected === entry.id ? "border-t bg-accent" : "border-t hover:bg-accent"} onClick={() => setSelected(entry.id)} onDoubleClick={() => { openDocument(entry.id); onOpenChange(false); }}><td className="max-w-0 truncate px-3 py-2">{editing === entry.id ? <input autoFocus className="w-full rounded-sm border bg-background px-1.5" value={draft} onChange={(event) => setDraft(event.target.value)} onBlur={() => { renameDocument(entry.id, draft); setEditing(null); }} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); if (event.key === "Escape") setEditing(null); }} /> : entry.title}</td><td className="whitespace-nowrap px-3 py-2 text-right text-muted-foreground" title={formatAbsoluteDateTime(entry.updatedAt)}>{formatRelativeTime(entry.updatedAt)}</td><td className="flex gap-1 p-1"><Button aria-label={`Rename ${entry.title}`} onClick={(event) => { event.stopPropagation(); setDraft(entry.title); setEditing(entry.id); }} size="icon-xs" variant="ghost"><Pencil /></Button><Button aria-label={`Delete ${entry.title}`} className="hover:text-destructive" onClick={(event) => { event.stopPropagation(); setPendingDelete(entry.id); }} size="icon-xs" variant="ghost"><Trash2 /></Button></td></tr>)}</tbody></table></div><DialogFooter><DialogClose asChild><Button variant="ghost">Cancel</Button></DialogClose><Button disabled={!selected} onClick={() => { if (selected) openDocument(selected); onOpenChange(false); }}>Open</Button></DialogFooter></DialogContent></Dialog><Dialog open={pendingDelete !== null} onOpenChange={(next) => !next && setPendingDelete(null)}><DialogContent className="sm:max-w-sm"><DialogHeader><DialogTitle>Delete document</DialogTitle><DialogDescription>This saved document will be permanently removed.</DialogDescription></DialogHeader><DialogFooter><DialogClose asChild><Button variant="ghost">Cancel</Button></DialogClose><Button variant="destructive" onClick={() => { if (pendingDelete) removeDocument(pendingDelete); setPendingDelete(null); }}>Delete</Button></DialogFooter></DialogContent></Dialog></>;
+}

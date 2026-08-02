@@ -85,6 +85,17 @@ export interface EngravingProjectV2 {
   engravings: EngravingDocumentV1[];
 }
 
+export type EngravingV1 = EngravingDocumentV1;
+
+export interface EngravingDocumentV3 {
+  version: 3;
+  metadata: {
+    title: string;
+  };
+  activeEngravingId: string;
+  engravings: EngravingV1[];
+}
+
 export type EditorTool =
   | "select"
   | "rectangle"

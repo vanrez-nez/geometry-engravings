@@ -11,7 +11,6 @@ import {
 import { shapeBounds } from "../geometry/contours";
 import { isRepeatedTargetClick, shouldCloseContour } from "./close-gesture";
 import { moveBezierAnchor, moveBezierHandle } from "./bezier-controls";
-import type { DocumentStore } from "../model/store";
 import type {
   BezierNode,
   ClosedContour,
@@ -39,6 +38,15 @@ interface ViewBox {
   height: number;
 }
 
+export interface SvgEditorStore {
+  readonly value: EngravingDocumentV1;
+  cancelGesture: (before: EngravingDocumentV1) => void;
+  commitGesture: (before: EngravingDocumentV1) => void;
+  preview: (document: EngravingDocumentV1) => void;
+  subscribe: (listener: (document: EngravingDocumentV1) => void) => () => void;
+  update: (mutator: (draft: EngravingDocumentV1) => void) => void;
+}
+
 export class SvgEditor {
   private document: EngravingDocumentV1;
   private tool: EditorTool = "select";
@@ -57,10 +65,12 @@ export class SvgEditor {
   private viewBox: ViewBox;
   private lastSize: string;
   private lastDocumentId: string;
+  private readonly eventController = new AbortController();
+  private readonly unsubscribe: () => void;
 
   constructor(
     private readonly svg: SVGSVGElement,
-    private readonly store: DocumentStore,
+    private readonly store: SvgEditorStore,
     private readonly status: HTMLElement,
     private readonly onSelectionChange: (shape: EngravingShape | null) => void,
     private readonly onToolChange: (tool: EditorTool) => void,
@@ -70,7 +80,7 @@ export class SvgEditor {
     this.lastDocumentId = this.document.id;
     this.viewBox = this.defaultViewBox();
     this.attachEvents();
-    store.subscribe((document) => {
+    this.unsubscribe = store.subscribe((document) => {
       if (document.id !== this.lastDocumentId) {
         this.lastDocumentId = document.id;
         this.selectedId = null;
@@ -101,6 +111,11 @@ export class SvgEditor {
       this.render();
       this.onSelectionChange(this.selectedShape());
     });
+  }
+
+  dispose(): void {
+    this.eventController.abort();
+    this.unsubscribe();
   }
 
   setTool(tool: EditorTool): void {
@@ -190,11 +205,19 @@ export class SvgEditor {
     this.render();
   }
 
+  setSelectedShape(id: string | null): void {
+    if (id === this.selectedId) return;
+    this.selectedId = id && this.document.shapes.some((shape) => shape.id === id) ? id : null;
+    this.editingPathId = null;
+    this.render();
+  }
+
   private attachEvents(): void {
-    this.svg.addEventListener("pointerdown", (event) => this.pointerDown(event));
-    this.svg.addEventListener("pointermove", (event) => this.pointerMove(event));
-    this.svg.addEventListener("pointerup", (event) => this.pointerUp(event));
-    this.svg.addEventListener("pointercancel", () => this.cancelGesture());
+    const signal = this.eventController.signal;
+    this.svg.addEventListener("pointerdown", (event) => this.pointerDown(event), { signal });
+    this.svg.addEventListener("pointermove", (event) => this.pointerMove(event), { signal });
+    this.svg.addEventListener("pointerup", (event) => this.pointerUp(event), { signal });
+    this.svg.addEventListener("pointercancel", () => this.cancelGesture(), { signal });
     this.svg.addEventListener("dblclick", (event) => {
       if (this.tool === "polygon" || this.tool === "path" || this.tool === "hole") {
         event.preventDefault();
@@ -204,8 +227,8 @@ export class SvgEditor {
         const shapeElement = (event.target as SVGElement).closest<SVGElement>("[data-shape-id]");
         if (shapeElement?.dataset.shapeId) this.enterPathEdit(shapeElement.dataset.shapeId);
       }
-    });
-    this.svg.addEventListener("wheel", (event) => this.zoom(event), { passive: false });
+    }, { signal });
+    this.svg.addEventListener("wheel", (event) => this.zoom(event), { passive: false, signal });
   }
 
   private pointerDown(event: PointerEvent): void {
@@ -481,21 +504,20 @@ export class SvgEditor {
   }
 
   private cancelGesture(): void {
-    if (this.drag?.before) this.store.preview(this.drag.before);
+    if (this.drag?.before) this.store.cancelGesture(this.drag.before);
     this.cancelDrawing();
   }
 
   private zoom(event: WheelEvent): void {
     event.preventDefault();
-    const point = this.toDocumentPoint(event, false);
     const factor = Math.exp(event.deltaY * 0.001);
     const nextWidth = Math.max(2, Math.min(this.document.width * 8, this.viewBox.width * factor));
     const nextHeight = nextWidth * (this.viewBox.height / this.viewBox.width);
-    const ratioX = (point[0] - this.viewBox.x) / this.viewBox.width;
-    const ratioY = (point[1] - this.viewBox.y) / this.viewBox.height;
+    const centerX = this.viewBox.x + this.viewBox.width / 2;
+    const centerY = this.viewBox.y + this.viewBox.height / 2;
     this.viewBox = {
-      x: point[0] - ratioX * nextWidth,
-      y: point[1] - ratioY * nextHeight,
+      x: centerX - nextWidth / 2,
+      y: centerY - nextHeight / 2,
       width: nextWidth,
       height: nextHeight,
     };

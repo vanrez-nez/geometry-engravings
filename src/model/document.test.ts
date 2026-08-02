@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   createDocument,
+  createEngravingDocument,
   createProject,
   depthGray,
   parseDocument,
+  parseEngravingDocument,
   parseProject,
   remapLevels,
 } from "./document";
@@ -72,5 +74,24 @@ describe("engraving document", () => {
     const project = createProject();
     expect(project.engravings).toHaveLength(1);
     expect(project.activeEngravingId).toBe(project.engravings[0]?.id);
+  });
+
+  it("round-trips named multi-engraving v3 documents", () => {
+    const document = createEngravingDocument("Border collection");
+    document.engravings.push(createDocument("Second tile"));
+    const parsed = parseEngravingDocument(JSON.stringify(document));
+    expect(parsed.version).toBe(3);
+    expect(parsed.metadata.title).toBe("Border collection");
+    expect(parsed.engravings.map((engraving) => engraving.name)).toEqual([
+      "Engraving 1",
+      "Second tile",
+    ]);
+  });
+
+  it("migrates v2 projects into named v3 documents", () => {
+    const parsed = parseEngravingDocument(JSON.stringify(createProject()));
+    expect(parsed.version).toBe(3);
+    expect(parsed.metadata.title).toBe("Untitled");
+    expect(parsed.engravings).toHaveLength(1);
   });
 });

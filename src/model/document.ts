@@ -2,6 +2,7 @@ import type {
   BezierNode,
   ClosedContour,
   EngravingDocumentV1,
+  EngravingDocumentV3,
   EngravingProjectV2,
   EngravingShape,
   Matrix2D,
@@ -11,6 +12,7 @@ import type {
 export const IDENTITY_MATRIX: Matrix2D = [1, 0, 0, 1, 0, 0];
 export const STORAGE_KEY = "geometry-engravings:project:v2";
 export const LEGACY_STORAGE_KEY = "geometry-engravings:document:v1";
+export const DOCUMENT_LIBRARY_STORAGE_KEY = "geometry-engravings-document-library";
 
 export function createDocument(name = "Engraving 1"): EngravingDocumentV1 {
   return {
@@ -48,6 +50,42 @@ export function createProject(): EngravingProjectV2 {
     activeEngravingId: engraving.id,
     engravings: [engraving],
   };
+}
+
+export function createEngravingDocument(title = "Untitled"): EngravingDocumentV3 {
+  const engraving = createDocument();
+  return {
+    version: 3,
+    metadata: { title },
+    activeEngravingId: engraving.id,
+    engravings: [engraving],
+  };
+}
+
+export function cloneEngravingDocument(document: EngravingDocumentV3): EngravingDocumentV3 {
+  return structuredClone(document);
+}
+
+export function activeEngraving(document: EngravingDocumentV3): EngravingDocumentV1 {
+  return document.engravings.find((engraving) => engraving.id === document.activeEngravingId)
+    ?? document.engravings[0]!;
+}
+
+export function clampEngravingDocument(document: EngravingDocumentV3): EngravingDocumentV3 {
+  document.version = 3;
+  document.metadata = {
+    title: typeof document.metadata?.title === "string" && document.metadata.title.trim()
+      ? document.metadata.title.trim().slice(0, 50)
+      : "Untitled",
+  };
+  const project = clampProject({
+    version: 2,
+    activeEngravingId: document.activeEngravingId,
+    engravings: document.engravings,
+  });
+  document.activeEngravingId = project.activeEngravingId;
+  document.engravings = project.engravings;
+  return document;
 }
 
 export function cloneDocument(document: EngravingDocumentV1): EngravingDocumentV1 {
@@ -268,6 +306,46 @@ export function parseProject(json: string): EngravingProjectV2 {
     };
   }
   throw new Error("This file is not a geometry-engravings project.");
+}
+
+export function parseEngravingDocument(json: string): EngravingDocumentV3 {
+  return migrateEngravingDocument(JSON.parse(json) as unknown);
+}
+
+export function migrateEngravingDocument(value: unknown, fallbackTitle = "Untitled"): EngravingDocumentV3 {
+  if (isEngravingDocumentV3(value)) {
+    return clampEngravingDocument(cloneEngravingDocument(value));
+  }
+  if (isProject(value)) {
+    const project = clampProject(cloneProject(value));
+    return clampEngravingDocument({
+      version: 3,
+      metadata: { title: fallbackTitle },
+      activeEngravingId: project.activeEngravingId,
+      engravings: project.engravings,
+    });
+  }
+  if (isDocument(value)) {
+    const engraving = clampDocument(cloneDocument(value));
+    return clampEngravingDocument({
+      version: 3,
+      metadata: { title: fallbackTitle },
+      activeEngravingId: engraving.id,
+      engravings: [engraving],
+    });
+  }
+  throw new Error("This file is not a Geometry Engravings document.");
+}
+
+export function isEngravingDocumentV3(value: unknown): value is EngravingDocumentV3 {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as Partial<EngravingDocumentV3>;
+  return candidate.version === 3
+    && !!candidate.metadata
+    && typeof candidate.metadata.title === "string"
+    && typeof candidate.activeEngravingId === "string"
+    && Array.isArray(candidate.engravings)
+    && candidate.engravings.every(isDocument);
 }
 
 function clampInteger(value: number, minimum: number, maximum: number): number {

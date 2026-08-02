@@ -32,6 +32,7 @@ export class EngravingPreview {
   private geometrySignature = "";
   private documentId = "";
   private resizeObserver: ResizeObserver;
+  private animationFrame = 0;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -115,6 +116,8 @@ export class EngravingPreview {
   }
 
   dispose(): void {
+    window.cancelAnimationFrame(this.animationFrame);
+    window.clearTimeout(this.updateTimer);
     this.worker.terminate();
     this.resizeObserver.disconnect();
     this.mesh?.geometry.dispose();
@@ -195,6 +198,6 @@ export class EngravingPreview {
   private animate = (): void => {
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
-    requestAnimationFrame(this.animate);
+    this.animationFrame = requestAnimationFrame(this.animate);
   };
 }
