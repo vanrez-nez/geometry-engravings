@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   createDocument,
+  createProject,
   depthGray,
   parseDocument,
+  parseProject,
   remapLevels,
 } from "./document";
 
@@ -31,6 +33,7 @@ describe("engraving document", () => {
     });
     remapLevels(document, 5);
     expect(document.shapes[0]?.level).toBe(2);
+    expect(document.activeLevel).toBe(2);
   });
 
   it("rejects unrelated JSON and clamps imported settings", () => {
@@ -52,5 +55,22 @@ describe("engraving document", () => {
     expect(parsed.preview.wireframe).toBe(false);
     expect(parsed.preview.lightPosition).toEqual({ x: -8, y: -10, z: 18 });
     expect(parsed.showGrid).toBe(true);
+  });
+
+  it("migrates a legacy single engraving into a v2 project", () => {
+    const legacy = createDocument("Legacy tile");
+    legacy.width = 24;
+    const project = parseProject(JSON.stringify(legacy));
+    expect(project.version).toBe(2);
+    expect(project.engravings).toHaveLength(1);
+    expect(project.engravings[0]?.name).toBe("Legacy tile");
+    expect(project.engravings[0]?.width).toBe(24);
+    expect(project.activeEngravingId).toBe(project.engravings[0]?.id);
+  });
+
+  it("creates projects with a stable active engraving", () => {
+    const project = createProject();
+    expect(project.engravings).toHaveLength(1);
+    expect(project.activeEngravingId).toBe(project.engravings[0]?.id);
   });
 });

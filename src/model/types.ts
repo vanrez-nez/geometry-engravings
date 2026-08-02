@@ -66,14 +66,23 @@ export interface PreviewSettings {
 
 export interface EngravingDocumentV1 {
   version: 1;
+  id: string;
+  name: string;
   width: number;
   height: number;
   levels: number;
+  activeLevel: number;
   showGrid: boolean;
   wrapX: boolean;
   wrapY: boolean;
   shapes: EngravingShape[];
   preview: PreviewSettings;
+}
+
+export interface EngravingProjectV2 {
+  version: 2;
+  activeEngravingId: string;
+  engravings: EngravingDocumentV1[];
 }
 
 export type EditorTool =

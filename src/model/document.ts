@@ -2,20 +2,25 @@ import type {
   BezierNode,
   ClosedContour,
   EngravingDocumentV1,
+  EngravingProjectV2,
   EngravingShape,
   Matrix2D,
   Point,
 } from "./types";
 
 export const IDENTITY_MATRIX: Matrix2D = [1, 0, 0, 1, 0, 0];
-export const STORAGE_KEY = "geometry-engravings:document:v1";
+export const STORAGE_KEY = "geometry-engravings:project:v2";
+export const LEGACY_STORAGE_KEY = "geometry-engravings:document:v1";
 
-export function createDocument(): EngravingDocumentV1 {
+export function createDocument(name = "Engraving 1"): EngravingDocumentV1 {
   return {
     version: 1,
+    id: createId(),
+    name,
     width: 16,
     height: 16,
     levels: 2,
+    activeLevel: 1,
     showGrid: true,
     wrapX: true,
     wrapY: true,
@@ -36,8 +41,21 @@ export function createDocument(): EngravingDocumentV1 {
   };
 }
 
+export function createProject(): EngravingProjectV2 {
+  const engraving = createDocument();
+  return {
+    version: 2,
+    activeEngravingId: engraving.id,
+    engravings: [engraving],
+  };
+}
+
 export function cloneDocument(document: EngravingDocumentV1): EngravingDocumentV1 {
   return structuredClone(document);
+}
+
+export function cloneProject(project: EngravingProjectV2): EngravingProjectV2 {
+  return structuredClone(project);
 }
 
 export function createId(): string {
@@ -45,9 +63,14 @@ export function createId(): string {
 }
 
 export function clampDocument(document: EngravingDocumentV1): EngravingDocumentV1 {
+  document.id = typeof document.id === "string" && document.id ? document.id : createId();
+  document.name = typeof document.name === "string" && document.name.trim()
+    ? document.name.trim().slice(0, 80)
+    : "Untitled engraving";
   document.width = clampInteger(document.width, 1, 256);
   document.height = clampInteger(document.height, 1, 256);
   document.levels = clampInteger(document.levels, 2, 32);
+  document.activeLevel = clampInteger(document.activeLevel ?? 1, 1, document.levels - 1);
   document.showGrid = document.showGrid !== false;
   document.preview.repeatX = clampInteger(document.preview.repeatX, 1, 8);
   document.preview.repeatY = clampInteger(document.preview.repeatY, 1, 8);
@@ -85,6 +108,24 @@ export function clampDocument(document: EngravingDocumentV1): EngravingDocumentV
   return document;
 }
 
+export function clampProject(project: EngravingProjectV2): EngravingProjectV2 {
+  project.version = 2;
+  project.engravings = Array.isArray(project.engravings)
+    ? project.engravings.map((engraving) => clampDocument(engraving))
+    : [];
+  if (project.engravings.length === 0) project.engravings.push(createDocument());
+
+  const seenIds = new Set<string>();
+  for (const engraving of project.engravings) {
+    if (seenIds.has(engraving.id)) engraving.id = createId();
+    seenIds.add(engraving.id);
+  }
+  if (!project.engravings.some((engraving) => engraving.id === project.activeEngravingId)) {
+    project.activeEngravingId = project.engravings[0]!.id;
+  }
+  return project;
+}
+
 export function remapLevels(
   document: EngravingDocumentV1,
   nextLevels: number,
@@ -95,6 +136,10 @@ export function remapLevels(
   for (const shape of document.shapes) {
     shape.level = Math.max(1, Math.round((shape.level / oldMax) * newMax));
   }
+  document.activeLevel = Math.max(
+    1,
+    Math.round(((document.activeLevel ?? 1) / oldMax) * newMax),
+  );
   document.levels = newLevels;
 }
 
@@ -200,6 +245,29 @@ export function parseDocument(json: string): EngravingDocumentV1 {
     throw new Error("This file is not a geometry-engravings v1 project.");
   }
   return clampDocument(cloneDocument(value));
+}
+
+export function isProject(value: unknown): value is EngravingProjectV2 {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as Partial<EngravingProjectV2>;
+  return candidate.version === 2
+    && typeof candidate.activeEngravingId === "string"
+    && Array.isArray(candidate.engravings)
+    && candidate.engravings.every(isDocument);
+}
+
+export function parseProject(json: string): EngravingProjectV2 {
+  const value: unknown = JSON.parse(json);
+  if (isProject(value)) return clampProject(cloneProject(value));
+  if (isDocument(value)) {
+    const engraving = clampDocument(cloneDocument(value));
+    return {
+      version: 2,
+      activeEngravingId: engraving.id,
+      engravings: [engraving],
+    };
+  }
+  throw new Error("This file is not a geometry-engravings project.");
 }
 
 function clampInteger(value: number, minimum: number, maximum: number): number {

@@ -112,6 +112,7 @@ h2 { color: #f1eee6; }
 }
 
 input[type="number"],
+input[type="text"],
 select {
   width: 58px;
   height: 29px;
@@ -121,6 +122,8 @@ select {
   background: rgba(255,255,255,.75);
   color: var(--ink);
 }
+
+.name-control input[type="text"] { width: 124px; }
 
 .check-control input { accent-color: var(--accent-dark); }
 .strip-spacer { flex: 1; }
@@ -235,7 +238,7 @@ select {
 .preview-controls {
   position: absolute;
   top: 16px;
-  right: 16px;
+  right: 184px;
   width: 178px;
   padding: 12px;
   display: grid;
@@ -260,7 +263,7 @@ select {
 }
 .mesh-stats {
   position: absolute;
-  right: 16px;
+  right: 184px;
   bottom: 14px;
   padding: 6px 9px;
   border-radius: 6px;
@@ -270,6 +273,98 @@ select {
   font-size: 10px;
 }
 .mesh-stats.error { color: #ff9b8f; }
+
+.engraving-browser {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 168px;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  color: #e8e5dd;
+  background: rgba(18, 20, 22, .96);
+  border-left: 1px solid rgba(255,255,255,.12);
+  backdrop-filter: blur(12px);
+}
+
+.engraving-browser > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 10px 11px;
+  border-bottom: 1px solid rgba(255,255,255,.1);
+}
+
+.engraving-browser h3 { margin: 0; font-size: 13px; }
+.engraving-actions { display: flex; gap: 5px; }
+.engraving-actions button {
+  width: 27px;
+  min-width: 27px;
+  min-height: 27px;
+  padding: 0;
+  color: #eee;
+  background: #292d31;
+  border-color: #454a4f;
+}
+
+.engraving-list {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.engraving-card {
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  padding: 5px;
+  display: grid;
+  gap: 6px;
+  text-align: left;
+  color: #d7d9db;
+  background: #202326;
+  border-color: #34383c;
+}
+
+.engraving-card.active {
+  border-color: #b47b37;
+  box-shadow: 0 0 0 1px #b47b37;
+}
+.engraving-card:hover:not(:disabled) {
+  color: #eef0f1;
+  background: #292d31;
+  border-color: #676e74;
+}
+.engraving-card.active:hover:not(:disabled) { border-color: #c78b43; }
+
+.engraving-thumbnail {
+  width: 100%;
+  height: 76px;
+  display: block;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #f7f5f0;
+}
+.engraving-thumbnail svg { width: 100%; height: 100%; display: block; }
+.engraving-card-copy { min-width: 0; display: grid; gap: 2px; }
+.engraving-card-copy strong {
+  overflow: hidden;
+  font-size: 11px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.engraving-card-copy small {
+  color: #8f969c;
+  font-family: "DM Mono", monospace;
+  font-size: 8px;
+}
 
 .visually-hidden { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 
@@ -285,4 +380,7 @@ select {
   h1 { font-size: 16px; }
   .file-actions { max-width: 220px; }
   .preview-controls { width: 160px; }
+  .engraving-browser { width: 142px; }
+  .preview-controls,
+  .mesh-stats { right: 154px; }
 }

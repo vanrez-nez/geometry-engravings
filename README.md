@@ -2,6 +2,8 @@
 
 An SVG-native tile editor for designing discrete-depth engravings and previewing them as compact contour-derived Three.js geometry.
 
+One project can contain multiple named engravings. Each engraving owns its dimensions, depth levels, vector shapes, grid/wrap state, and 3D preview settings; the right-side browser switches the active tile.
+
 ## Editor
 
 - Draw filled rectangles, ellipses, polygons, and closed Bézier shapes on a logical-unit grid.

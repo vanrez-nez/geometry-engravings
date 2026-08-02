@@ -30,6 +30,7 @@ export class EngravingPreview {
   private latestAppliedRevision = 0;
   private updateTimer = 0;
   private geometrySignature = "";
+  private documentId = "";
   private resizeObserver: ResizeObserver;
 
   constructor(
@@ -75,6 +76,7 @@ export class EngravingPreview {
   }
 
   setDocument(document: EngravingDocumentV1): void {
+    this.documentId = document.id;
     if (this.material.wireframe !== document.preview.wireframe) {
       this.material.wireframe = document.preview.wireframe;
       this.material.needsUpdate = true;
@@ -87,6 +89,7 @@ export class EngravingPreview {
     this.keyLight.shadow.needsUpdate = true;
 
     const geometrySignature = JSON.stringify({
+      id: document.id,
       width: document.width,
       height: document.height,
       levels: document.levels,
@@ -142,6 +145,10 @@ export class EngravingPreview {
     } else {
       this.mesh.geometry.dispose();
       this.mesh.geometry = geometry;
+    }
+    if (this.mesh && this.mesh.userData.documentId !== this.documentId) {
+      this.mesh.userData.hasFitCamera = false;
+      this.mesh.userData.documentId = this.documentId;
     }
     const boundingBox = new THREE.Box3().setFromBufferAttribute(
       geometry.getAttribute("position") as THREE.BufferAttribute,

@@ -2,9 +2,16 @@ import "./style.css";
 import { SvgEditor } from "./editor/svg-editor";
 import { HotkeyManager } from "./editor/hotkey-manager";
 import { exportResolvedSvg, downloadText } from "./export/svg";
-import { remapLevels } from "./model/document";
+import { depthColor, remapLevels } from "./model/document";
 import { DocumentStore } from "./model/store";
-import type { EditorTool } from "./model/types";
+import type {
+  ClosedContour,
+  EditorTool,
+  EngravingDocumentV1,
+  EngravingProjectV2,
+  EngravingShape,
+  Matrix2D,
+} from "./model/types";
 import { EngravingPreview } from "./scene/main";
 
 const app = document.querySelector<HTMLDivElement>("#app");
@@ -28,6 +35,7 @@ app.innerHTML = `
       </header>
 
       <div class="document-controls control-strip">
+        <label class="name-control">Name <input id="engraving-name" type="text" maxlength="80"/></label>
         <label>Width <input id="document-width" type="number" min="1" max="256" step="1"/></label>
         <label>Height <input id="document-height" type="number" min="1" max="256" step="1"/></label>
         <label>Levels <input id="document-levels" type="number" min="2" max="32" step="1"/></label>
@@ -85,6 +93,19 @@ app.innerHTML = `
         <label>Light Z <input id="light-z" type="number" min="-100" max="100" step="1"/></label>
       </aside>
       <div id="mesh-stats" class="mesh-stats">Resolving contours…</div>
+      <aside class="engraving-browser" aria-label="Engravings">
+        <header>
+          <div>
+            <p class="eyebrow">Document</p>
+            <h3>Engravings</h3>
+          </div>
+          <div class="engraving-actions">
+            <button type="button" data-action="add-engraving" title="Add engraving" aria-label="Add engraving">+</button>
+            <button type="button" data-action="delete-engraving" title="Delete active engraving" aria-label="Delete active engraving">−</button>
+          </div>
+        </header>
+        <div id="engraving-list" class="engraving-list"></div>
+      </aside>
     </section>
   </main>
 `;
@@ -144,10 +165,12 @@ bindAction("new", () => {
 bindAction("undo", () => store.undo());
 bindAction("redo", () => store.redo());
 bindAction("reset-view", () => editor.resetView());
+bindAction("add-engraving", () => store.addEngraving());
+bindAction("delete-engraving", () => store.deleteActiveEngraving());
 bindAction("export-project", () => {
   downloadText(
     "engraving-project.json",
-    `${JSON.stringify(store.value, null, 2)}\n`,
+    `${JSON.stringify(store.projectValue, null, 2)}\n`,
     "application/json",
   );
 });
@@ -171,6 +194,10 @@ required<HTMLInputElement>("#project-import").addEventListener("change", async (
 });
 
 selectedLevel.addEventListener("change", () => editor.setSelectedLevel(Number(selectedLevel.value)));
+required<HTMLInputElement>("#engraving-name").addEventListener("change", (event) => {
+  const name = (event.currentTarget as HTMLInputElement).value.trim();
+  store.update((document) => { document.name = name || "Untitled engraving"; });
+});
 
 bindNumber("#document-width", (value) => store.update((document) => { document.width = value; }));
 bindNumber("#document-height", (value) => store.update((document) => { document.height = value; }));
@@ -188,7 +215,8 @@ bindNumber("#light-x", (value) => store.update((document) => { document.preview.
 bindNumber("#light-y", (value) => store.update((document) => { document.preview.lightPosition.y = value; }));
 bindNumber("#light-z", (value) => store.update((document) => { document.preview.lightPosition.z = value; }));
 
-store.subscribe((document) => {
+store.subscribe((document, project) => {
+  setTextValue("#engraving-name", document.name);
   setControlValue("#document-width", document.width);
   setControlValue("#document-height", document.height);
   setControlValue("#document-levels", document.levels);
@@ -204,12 +232,17 @@ store.subscribe((document) => {
   setControlValue("#light-x", document.preview.lightPosition.x);
   setControlValue("#light-y", document.preview.lightPosition.y);
   setControlValue("#light-z", document.preview.lightPosition.z);
+  activeLevel = document.activeLevel;
+  editor.setActiveLevel(activeLevel);
   if (paletteLevels !== document.levels) renderDepthPalette(document.levels, true);
+  else renderDepthPalette(document.levels);
+  renderEngravingBrowser(project);
   preview.setDocument(document);
   const undo = required<HTMLButtonElement>("[data-action='undo']");
   const redo = required<HTMLButtonElement>("[data-action='redo']");
   undo.disabled = !store.canUndo;
   redo.disabled = !store.canRedo;
+  required<HTMLButtonElement>("[data-action='delete-engraving']").disabled = project.engravings.length <= 1;
 });
 
 function renderDepthPalette(levels: number, force = false): void {
@@ -234,9 +267,8 @@ function renderDepthPalette(levels: number, force = false): void {
   selectedLevel.innerHTML = selectedOptions.join("");
   for (const button of palette.querySelectorAll<HTMLButtonElement>("[data-level]")) {
     button.addEventListener("click", () => {
-      activeLevel = Number(button.dataset.level);
-      editor.setActiveLevel(activeLevel);
-      renderDepthPalette(levels);
+      const level = Number(button.dataset.level);
+      store.update((document) => { document.activeLevel = level; });
     });
   }
 }
@@ -275,6 +307,76 @@ function setControlValue(selector: string, value: number): void {
 
 function setCheckboxValue(selector: string, value: boolean): void {
   required<HTMLInputElement>(selector).checked = value;
+}
+
+function setTextValue(selector: string, value: string): void {
+  const input = required<HTMLInputElement>(selector);
+  if (document.activeElement !== input) input.value = value;
+}
+
+function renderEngravingBrowser(project: EngravingProjectV2): void {
+  const list = required<HTMLElement>("#engraving-list");
+  list.innerHTML = project.engravings.map((engraving) => `
+    <button type="button" class="engraving-card${engraving.id === project.activeEngravingId ? " active" : ""}" data-engraving-id="${escapeHtml(engraving.id)}" title="${escapeHtml(engraving.name)} · ${escapeHtml(engraving.id)}">
+      <span class="engraving-thumbnail">${engravingThumbnail(engraving)}</span>
+      <span class="engraving-card-copy">
+        <strong>${escapeHtml(engraving.name)}</strong>
+        <small>${engraving.width} × ${engraving.height} · ${engraving.levels} levels</small>
+      </span>
+    </button>
+  `).join("");
+  for (const button of list.querySelectorAll<HTMLButtonElement>("[data-engraving-id]")) {
+    button.addEventListener("click", () => {
+      if (button.dataset.engravingId) store.selectEngraving(button.dataset.engravingId);
+    });
+  }
+}
+
+function engravingThumbnail(engraving: EngravingDocumentV1): string {
+  const paths = engraving.shapes.map((shape) => `<path d="${sourceShapePath(shape)}" transform="${matrixAttribute(shape.transform)}" fill="${depthColor(shape.level, engraving.levels)}" fill-rule="evenodd"/>`).join("");
+  return `<svg viewBox="0 0 ${engraving.width} ${engraving.height}" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><rect width="${engraving.width}" height="${engraving.height}" fill="#f7f5f0"/>${paths}</svg>`;
+}
+
+function sourceShapePath(shape: EngravingShape): string {
+  let outer: string;
+  if (shape.type === "rectangle") {
+    outer = `M ${shape.x} ${shape.y} H ${shape.x + shape.width} V ${shape.y + shape.height} H ${shape.x} Z`;
+  } else if (shape.type === "ellipse") {
+    const k = 0.552284749831;
+    outer = `M ${shape.cx + shape.rx} ${shape.cy} C ${shape.cx + shape.rx} ${shape.cy + shape.ry * k} ${shape.cx + shape.rx * k} ${shape.cy + shape.ry} ${shape.cx} ${shape.cy + shape.ry} C ${shape.cx - shape.rx * k} ${shape.cy + shape.ry} ${shape.cx - shape.rx} ${shape.cy + shape.ry * k} ${shape.cx - shape.rx} ${shape.cy} C ${shape.cx - shape.rx} ${shape.cy - shape.ry * k} ${shape.cx - shape.rx * k} ${shape.cy - shape.ry} ${shape.cx} ${shape.cy - shape.ry} C ${shape.cx + shape.rx * k} ${shape.cy - shape.ry} ${shape.cx + shape.rx} ${shape.cy - shape.ry * k} ${shape.cx + shape.rx} ${shape.cy} Z`;
+  } else if (shape.type === "polygon") {
+    outer = `M ${shape.points.map((point) => `${point[0]} ${point[1]}`).join(" L ")} Z`;
+  } else {
+    outer = contourPath(shape.contour);
+  }
+  return [outer, ...shape.holes.map(contourPath)].join(" ");
+}
+
+function contourPath(contour: ClosedContour): string {
+  const first = contour.nodes[0];
+  if (!first) return "";
+  const commands = [`M ${first.point[0]} ${first.point[1]}`];
+  for (let index = 0; index < contour.nodes.length; index += 1) {
+    const current = contour.nodes[index];
+    const next = contour.nodes[(index + 1) % contour.nodes.length];
+    if (current && next) commands.push(`C ${current.out[0]} ${current.out[1]} ${next.in[0]} ${next.in[1]} ${next.point[0]} ${next.point[1]}`);
+  }
+  commands.push("Z");
+  return commands.join(" ");
+}
+
+function matrixAttribute(matrix: Matrix2D): string {
+  return `matrix(${matrix.join(" ")})`;
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>'"]/g, (character) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    "'": "&#39;",
+    '"': "&quot;",
+  })[character] ?? character);
 }
 
 function required<T extends Element>(selector: string): T {

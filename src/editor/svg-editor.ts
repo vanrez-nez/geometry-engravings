@@ -56,6 +56,7 @@ export class SvgEditor {
   private pasteCount = 0;
   private viewBox: ViewBox;
   private lastSize: string;
+  private lastDocumentId: string;
 
   constructor(
     private readonly svg: SVGSVGElement,
@@ -66,9 +67,24 @@ export class SvgEditor {
   ) {
     this.document = store.value;
     this.lastSize = `${this.document.width}:${this.document.height}`;
+    this.lastDocumentId = this.document.id;
     this.viewBox = this.defaultViewBox();
     this.attachEvents();
     store.subscribe((document) => {
+      if (document.id !== this.lastDocumentId) {
+        this.lastDocumentId = document.id;
+        this.selectedId = null;
+        this.editingPathId = null;
+        this.drawingNodes = [];
+        this.previousNodeClick = null;
+        this.previousShapeClick = null;
+        this.drag = null;
+        this.drawStart = null;
+        this.drawCurrent = null;
+        this.drawHandleCurrent = null;
+        this.document = document;
+        this.viewBox = this.defaultViewBox();
+      }
       const nextSize = `${document.width}:${document.height}`;
       if (nextSize !== this.lastSize) {
         this.lastSize = nextSize;
