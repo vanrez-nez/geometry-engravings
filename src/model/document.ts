@@ -16,6 +16,7 @@ export function createDocument(): EngravingDocumentV1 {
     width: 16,
     height: 16,
     levels: 2,
+    showGrid: true,
     wrapX: true,
     wrapY: true,
     shapes: [],
@@ -47,6 +48,7 @@ export function clampDocument(document: EngravingDocumentV1): EngravingDocumentV
   document.width = clampInteger(document.width, 1, 256);
   document.height = clampInteger(document.height, 1, 256);
   document.levels = clampInteger(document.levels, 2, 32);
+  document.showGrid = document.showGrid !== false;
   document.preview.repeatX = clampInteger(document.preview.repeatX, 1, 8);
   document.preview.repeatY = clampInteger(document.preview.repeatY, 1, 8);
   document.preview.engravingDepth = clampNumber(

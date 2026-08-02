@@ -1,5 +1,6 @@
 import "./style.css";
 import { SvgEditor } from "./editor/svg-editor";
+import { HotkeyManager } from "./editor/hotkey-manager";
 import { exportResolvedSvg, downloadText } from "./export/svg";
 import { remapLevels } from "./model/document";
 import { DocumentStore } from "./model/store";
@@ -30,6 +31,7 @@ app.innerHTML = `
         <label>Width <input id="document-width" type="number" min="1" max="256" step="1"/></label>
         <label>Height <input id="document-height" type="number" min="1" max="256" step="1"/></label>
         <label>Levels <input id="document-levels" type="number" min="2" max="32" step="1"/></label>
+        <label class="check-control"><input id="show-grid" type="checkbox"/> Grid</label>
         <label class="check-control"><input id="wrap-x" type="checkbox"/> Wrap X</label>
         <label class="check-control"><input id="wrap-y" type="checkbox"/> Wrap Y</label>
         <span class="strip-spacer"></span>
@@ -47,8 +49,6 @@ app.innerHTML = `
           <button type="button" data-tool="path" title="Bézier shape (B)">⌁</button>
           <span class="rail-divider"></span>
           <button type="button" data-tool="hole" title="Add hole to selected shape">◉</button>
-          <button type="button" data-action="duplicate" title="Duplicate (⌘D)">⧉</button>
-          <button type="button" data-action="delete" title="Delete">⌫</button>
         </nav>
         <div class="svg-stage">
           <svg id="engraving-editor" role="application" aria-label="SVG engraving canvas" data-tool="select"></svg>
@@ -113,19 +113,27 @@ for (const button of app.querySelectorAll<HTMLButtonElement>("[data-tool]")) {
   });
 }
 
-window.addEventListener("keydown", (event) => {
-  if ((event.target as HTMLElement).matches("input, textarea, select") || event.metaKey || event.ctrlKey) return;
-  const shortcuts: Partial<Record<string, EditorTool>> = {
-    v: "select",
-    r: "rectangle",
-    o: "ellipse",
-    p: "polygon",
-    b: "path",
-    h: "hole",
-  };
-  const tool = shortcuts[event.key.toLowerCase()];
-  if (tool) activateTool(tool);
-});
+const hotkeys = new HotkeyManager();
+hotkeys.bind("mod+c", () => editor.copySelected());
+hotkeys.bind("mod+v", () => editor.pasteCopied());
+hotkeys.bind(["backspace", "delete"], () => editor.deleteSelected());
+hotkeys.bind("mod+z", () => store.undo());
+hotkeys.bind(["mod+shift+z", "mod+y"], () => store.redo());
+hotkeys.bind("mod+d", () => editor.duplicateSelected());
+hotkeys.bind("enter", () => editor.finishCurrentPath());
+hotkeys.bind("escape", () => editor.cancelCurrentAction());
+
+const toolShortcuts: Record<string, EditorTool> = {
+  v: "select",
+  r: "rectangle",
+  o: "ellipse",
+  p: "polygon",
+  b: "path",
+  h: "hole",
+};
+for (const [shortcut, tool] of Object.entries(toolShortcuts)) {
+  hotkeys.bind(shortcut, () => activateTool(tool));
+}
 
 bindAction("new", () => {
   if (window.confirm("Start a new engraving document? The current draft can still be exported first.")) {
@@ -136,8 +144,6 @@ bindAction("new", () => {
 bindAction("undo", () => store.undo());
 bindAction("redo", () => store.redo());
 bindAction("reset-view", () => editor.resetView());
-bindAction("duplicate", () => editor.duplicateSelected());
-bindAction("delete", () => editor.deleteSelected());
 bindAction("export-project", () => {
   downloadText(
     "engraving-project.json",
@@ -169,6 +175,7 @@ selectedLevel.addEventListener("change", () => editor.setSelectedLevel(Number(se
 bindNumber("#document-width", (value) => store.update((document) => { document.width = value; }));
 bindNumber("#document-height", (value) => store.update((document) => { document.height = value; }));
 bindNumber("#document-levels", (value) => store.update((document) => remapLevels(document, value)));
+bindCheckbox("#show-grid", (checked) => store.update((document) => { document.showGrid = checked; }));
 bindCheckbox("#wrap-x", (checked) => store.update((document) => { document.wrapX = checked; }));
 bindCheckbox("#wrap-y", (checked) => store.update((document) => { document.wrapY = checked; }));
 bindNumber("#repeat-x", (value) => store.update((document) => { document.preview.repeatX = value; }));
@@ -185,6 +192,7 @@ store.subscribe((document) => {
   setControlValue("#document-width", document.width);
   setControlValue("#document-height", document.height);
   setControlValue("#document-levels", document.levels);
+  setCheckboxValue("#show-grid", document.showGrid);
   setCheckboxValue("#wrap-x", document.wrapX);
   setCheckboxValue("#wrap-y", document.wrapY);
   setControlValue("#repeat-x", document.preview.repeatX);
@@ -275,4 +283,7 @@ function required<T extends Element>(selector: string): T {
   return element;
 }
 
-window.addEventListener("beforeunload", () => preview.dispose(), { once: true });
+window.addEventListener("beforeunload", () => {
+  hotkeys.destroy();
+  preview.dispose();
+}, { once: true });

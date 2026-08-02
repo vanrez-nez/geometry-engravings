@@ -52,6 +52,8 @@ export class SvgEditor {
   private previousNodeClick: { point: Point; time: number } | null = null;
   private previousShapeClick: { id: string; time: number } | null = null;
   private editingPathId: string | null = null;
+  private copiedShape: EngravingShape | null = null;
+  private pasteCount = 0;
   private viewBox: ViewBox;
   private lastSize: string;
 
@@ -132,6 +134,41 @@ export class SvgEditor {
     });
   }
 
+  copySelected(): void {
+    const selected = this.selectedShape();
+    if (!selected) return;
+    this.copiedShape = structuredClone(selected);
+    this.pasteCount = 0;
+    this.status.textContent = `Copied ${shapeLabel(selected)}.`;
+  }
+
+  pasteCopied(): void {
+    if (!this.copiedShape) return;
+    this.pasteCount += 1;
+    const clone = structuredClone(this.copiedShape);
+    clone.id = createId();
+    translateShape(clone, this.pasteCount, this.pasteCount);
+    this.selectedId = clone.id;
+    this.editingPathId = null;
+    this.store.update((document) => document.shapes.push(clone));
+    this.returnToSelect();
+    this.status.textContent = `Pasted ${shapeLabel(clone)}.`;
+  }
+
+  finishCurrentPath(): void {
+    this.finishDrawing();
+  }
+
+  cancelCurrentAction(): void {
+    if (this.editingPathId) {
+      this.editingPathId = null;
+      this.status.textContent = "Select and drag shapes. Double-click polygons or Bézier shapes to edit their paths.";
+      this.render();
+    } else {
+      this.cancelDrawing();
+    }
+  }
+
   resetView(): void {
     this.viewBox = this.defaultViewBox();
     this.render();
@@ -153,7 +190,6 @@ export class SvgEditor {
       }
     });
     this.svg.addEventListener("wheel", (event) => this.zoom(event), { passive: false });
-    window.addEventListener("keydown", (event) => this.keyDown(event));
   }
 
   private pointerDown(event: PointerEvent): void {
@@ -433,34 +469,6 @@ export class SvgEditor {
     this.cancelDrawing();
   }
 
-  private keyDown(event: KeyboardEvent): void {
-    const target = event.target as HTMLElement;
-    if (target.matches("input, textarea, select")) return;
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
-      event.preventDefault();
-      event.shiftKey ? this.store.redo() : this.store.undo();
-    } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "y") {
-      event.preventDefault();
-      this.store.redo();
-    } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "d") {
-      event.preventDefault();
-      this.duplicateSelected();
-    } else if (event.key === "Backspace" || event.key === "Delete") {
-      event.preventDefault();
-      this.deleteSelected();
-    } else if (event.key === "Enter") {
-      this.finishDrawing();
-    } else if (event.key === "Escape") {
-      if (this.editingPathId) {
-        this.editingPathId = null;
-        this.status.textContent = "Select and drag shapes. Double-click polygons or Bézier shapes to edit their paths.";
-        this.render();
-      } else {
-        this.cancelDrawing();
-      }
-    }
-  }
-
   private zoom(event: WheelEvent): void {
     event.preventDefault();
     const point = this.toDocumentPoint(event, false);
@@ -495,7 +503,7 @@ export class SvgEditor {
       </defs>
       <rect class="editor-paper-shadow" x="0" y="0" width="${this.document.width}" height="${this.document.height}"/>
       <rect class="editor-paper" x="0" y="0" width="${this.document.width}" height="${this.document.height}"/>
-      <rect class="editor-grid" x="0" y="0" width="${this.document.width}" height="${this.document.height}" fill="url(#unit-grid)"/>
+      ${this.document.showGrid ? `<rect class="editor-grid" x="0" y="0" width="${this.document.width}" height="${this.document.height}" fill="url(#unit-grid)"/>` : ""}
       <g class="shape-layer">${shapeMarkup}</g>
       ${draftMarkup}
       ${selectionMarkup}
@@ -718,4 +726,8 @@ function pointDistance(a: Point, b: Point): number {
 
 function format(value: number): string {
   return Number(value.toFixed(3)).toString();
+}
+
+function shapeLabel(shape: EngravingShape): string {
+  return shape.type === "path" ? "Bézier shape" : shape.type;
 }

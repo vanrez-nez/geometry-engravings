@@ -69,6 +69,7 @@ export interface EngravingDocumentV1 {
   width: number;
   height: number;
   levels: number;
+  showGrid: boolean;
   wrapX: boolean;
   wrapY: boolean;
   shapes: EngravingShape[];
