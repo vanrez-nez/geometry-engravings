@@ -1,4 +1,25 @@
-# Tree Starter
+# Geometry Engravings
+
+An SVG-native tile editor for designing discrete-depth engravings and previewing them as compact contour-derived Three.js geometry.
+
+## Editor
+
+- Draw filled rectangles, ellipses, polygons, and closed Bézier shapes on a logical-unit grid.
+- Assign one of 2–32 normalized engraving depths; deeper shapes win where fills overlap.
+- Wrap shapes seamlessly across either tile edge and preview up to 8 × 8 repeats.
+- Inspect solid or wireframe geometry and reposition the preview's key light.
+- Add even-odd holes to the selected shape, transform shapes, and use undo/redo.
+- Autosave locally, round-trip editable JSON projects, and export resolved grayscale SVG depth bands.
+
+The 3D preview unions contours at each depth threshold before triangulation. Its mesh density follows curve tolerance and contour complexity rather than the document's pixel area.
+
+## Commands
+
+```sh
+npm test
+npm run build
+npm run dev:proxy
+```
 
 ## Local Dev Proxy
 

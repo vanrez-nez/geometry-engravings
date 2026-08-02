@@ -1,0 +1,233 @@
+import type {
+  BezierNode,
+  ClosedContour,
+  EngravingDocumentV1,
+  EngravingShape,
+  Matrix2D,
+  Point,
+} from "./types";
+
+export const IDENTITY_MATRIX: Matrix2D = [1, 0, 0, 1, 0, 0];
+export const STORAGE_KEY = "geometry-engravings:document:v1";
+
+export function createDocument(): EngravingDocumentV1 {
+  return {
+    version: 1,
+    width: 16,
+    height: 16,
+    levels: 2,
+    wrapX: true,
+    wrapY: true,
+    shapes: [],
+    preview: {
+      repeatX: 3,
+      repeatY: 3,
+      engravingDepth: 0.25,
+      slabThickness: 2,
+      curveTolerance: 0.05,
+      wireframe: false,
+      lightPosition: {
+        x: -8,
+        y: -10,
+        z: 18,
+      },
+    },
+  };
+}
+
+export function cloneDocument(document: EngravingDocumentV1): EngravingDocumentV1 {
+  return structuredClone(document);
+}
+
+export function createId(): string {
+  return globalThis.crypto?.randomUUID?.() ?? `shape-${Date.now()}-${Math.random()}`;
+}
+
+export function clampDocument(document: EngravingDocumentV1): EngravingDocumentV1 {
+  document.width = clampInteger(document.width, 1, 256);
+  document.height = clampInteger(document.height, 1, 256);
+  document.levels = clampInteger(document.levels, 2, 32);
+  document.preview.repeatX = clampInteger(document.preview.repeatX, 1, 8);
+  document.preview.repeatY = clampInteger(document.preview.repeatY, 1, 8);
+  document.preview.engravingDepth = clampNumber(
+    document.preview.engravingDepth,
+    0.001,
+    100,
+  );
+  document.preview.slabThickness = Math.max(
+    clampNumber(document.preview.slabThickness, 0.01, 200),
+    document.preview.engravingDepth + 0.01,
+  );
+  document.preview.curveTolerance = clampNumber(
+    document.preview.curveTolerance,
+    0.005,
+    1,
+  );
+  document.preview.wireframe = document.preview.wireframe === true;
+  const lightPosition = document.preview.lightPosition ?? { x: -8, y: -10, z: 18 };
+  document.preview.lightPosition = {
+    x: clampNumber(lightPosition.x, -100, 100),
+    y: clampNumber(lightPosition.y, -100, 100),
+    z: clampNumber(lightPosition.z, -100, 100),
+  };
+  if (Math.hypot(
+    document.preview.lightPosition.x,
+    document.preview.lightPosition.y,
+    document.preview.lightPosition.z,
+  ) < 0.01) {
+    document.preview.lightPosition.z = 0.01;
+  }
+  for (const shape of document.shapes) {
+    shape.level = clampInteger(shape.level, 1, document.levels - 1);
+  }
+  return document;
+}
+
+export function remapLevels(
+  document: EngravingDocumentV1,
+  nextLevels: number,
+): void {
+  const oldMax = Math.max(1, document.levels - 1);
+  const newLevels = clampInteger(nextLevels, 2, 32);
+  const newMax = newLevels - 1;
+  for (const shape of document.shapes) {
+    shape.level = Math.max(1, Math.round((shape.level / oldMax) * newMax));
+  }
+  document.levels = newLevels;
+}
+
+export function depthGray(level: number, levels: number): number {
+  const normalized = clampNumber(level / Math.max(1, levels - 1), 0, 1);
+  return Math.round(255 * (1 - normalized));
+}
+
+export function depthColor(level: number, levels: number): string {
+  const gray = depthGray(level, levels).toString(16).padStart(2, "0");
+  return `#${gray}${gray}${gray}`;
+}
+
+export function applyMatrix(point: Point, matrix: Matrix2D): Point {
+  const [a, b, c, d, e, f] = matrix;
+  return [
+    point[0] * a + point[1] * c + e,
+    point[0] * b + point[1] * d + f,
+  ];
+}
+
+export function multiplyMatrices(a: Matrix2D, b: Matrix2D): Matrix2D {
+  return [
+    a[0] * b[0] + a[2] * b[1],
+    a[1] * b[0] + a[3] * b[1],
+    a[0] * b[2] + a[2] * b[3],
+    a[1] * b[2] + a[3] * b[3],
+    a[0] * b[4] + a[2] * b[5] + a[4],
+    a[1] * b[4] + a[3] * b[5] + a[5],
+  ];
+}
+
+export function translationMatrix(x: number, y: number): Matrix2D {
+  return [1, 0, 0, 1, x, y];
+}
+
+export function rotationMatrix(radians: number, cx: number, cy: number): Matrix2D {
+  const cosine = Math.cos(radians);
+  const sine = Math.sin(radians);
+  return multiplyMatrices(
+    translationMatrix(cx, cy),
+    multiplyMatrices(
+      [cosine, sine, -sine, cosine, 0, 0],
+      translationMatrix(-cx, -cy),
+    ),
+  );
+}
+
+export function scalingMatrix(
+  scaleX: number,
+  scaleY: number,
+  anchorX: number,
+  anchorY: number,
+): Matrix2D {
+  return multiplyMatrices(
+    translationMatrix(anchorX, anchorY),
+    multiplyMatrices(
+      [scaleX, 0, 0, scaleY, 0, 0],
+      translationMatrix(-anchorX, -anchorY),
+    ),
+  );
+}
+
+export function translateShape(shape: EngravingShape, dx: number, dy: number): void {
+  shape.transform = multiplyMatrices(translationMatrix(dx, dy), shape.transform);
+}
+
+export function makeContour(points: Point[]): ClosedContour {
+  return {
+    nodes: points.map((point): BezierNode => ({
+      point,
+      in: point,
+      out: point,
+    })),
+  };
+}
+
+export function isDocument(value: unknown): value is EngravingDocumentV1 {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as Partial<EngravingDocumentV1>;
+  return (
+    candidate.version === 1 &&
+    Number.isFinite(candidate.width) &&
+    Number.isFinite(candidate.height) &&
+    Number.isFinite(candidate.levels) &&
+    typeof candidate.wrapX === "boolean" &&
+    typeof candidate.wrapY === "boolean" &&
+    Array.isArray(candidate.shapes) &&
+    candidate.shapes.every(isShape) &&
+    !!candidate.preview &&
+    typeof candidate.preview === "object" &&
+    Number.isFinite(candidate.preview.repeatX) &&
+    Number.isFinite(candidate.preview.repeatY) &&
+    Number.isFinite(candidate.preview.engravingDepth) &&
+    Number.isFinite(candidate.preview.slabThickness) &&
+    Number.isFinite(candidate.preview.curveTolerance)
+  );
+}
+
+export function parseDocument(json: string): EngravingDocumentV1 {
+  const value: unknown = JSON.parse(json);
+  if (!isDocument(value)) {
+    throw new Error("This file is not a geometry-engravings v1 project.");
+  }
+  return clampDocument(cloneDocument(value));
+}
+
+function clampInteger(value: number, minimum: number, maximum: number): number {
+  return Math.round(clampNumber(value, minimum, maximum));
+}
+
+function clampNumber(value: number, minimum: number, maximum: number): number {
+  if (!Number.isFinite(value)) return minimum;
+  return Math.min(maximum, Math.max(minimum, value));
+}
+
+function isShape(value: unknown): value is EngravingShape {
+  if (!value || typeof value !== "object") return false;
+  const shape = value as Partial<EngravingShape>;
+  const common = typeof shape.id === "string"
+    && Number.isFinite(shape.level)
+    && Array.isArray(shape.transform)
+    && shape.transform.length === 6
+    && shape.transform.every(Number.isFinite)
+    && Array.isArray(shape.holes);
+  if (!common) return false;
+  if (shape.type === "rectangle") {
+    return Number.isFinite(shape.x) && Number.isFinite(shape.y)
+      && Number.isFinite(shape.width) && Number.isFinite(shape.height);
+  }
+  if (shape.type === "ellipse") {
+    return Number.isFinite(shape.cx) && Number.isFinite(shape.cy)
+      && Number.isFinite(shape.rx) && Number.isFinite(shape.ry);
+  }
+  if (shape.type === "polygon") return Array.isArray(shape.points) && shape.points.length >= 3;
+  if (shape.type === "path") return !!shape.contour && Array.isArray(shape.contour.nodes) && shape.contour.nodes.length >= 3;
+  return false;
+}

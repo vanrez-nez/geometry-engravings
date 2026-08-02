@@ -1,0 +1,53 @@
+import { describe, expect, it } from "vitest";
+import {
+  createDocument,
+  depthGray,
+  parseDocument,
+  remapLevels,
+} from "./document";
+
+describe("engraving document", () => {
+  it("uses white for the surface and black for maximum depth", () => {
+    expect(createDocument().preview.slabThickness).toBe(2);
+    expect(depthGray(0, 3)).toBe(255);
+    expect(depthGray(1, 3)).toBe(128);
+    expect(depthGray(2, 3)).toBe(0);
+  });
+
+  it("proportionally remaps shape levels", () => {
+    const document = createDocument();
+    document.levels = 3;
+    document.shapes.push({
+      id: "middle",
+      type: "rectangle",
+      level: 1,
+      transform: [1, 0, 0, 1, 0, 0],
+      holes: [],
+      x: 1,
+      y: 1,
+      width: 2,
+      height: 2,
+    });
+    remapLevels(document, 5);
+    expect(document.shapes[0]?.level).toBe(2);
+  });
+
+  it("rejects unrelated JSON and clamps imported settings", () => {
+    expect(() => parseDocument('{"hello":"world"}')).toThrow(/not a geometry-engravings/);
+    const document = createDocument();
+    document.levels = 99;
+    document.preview.repeatX = 100;
+    const parsed = parseDocument(JSON.stringify(document));
+    expect(parsed.levels).toBe(32);
+    expect(parsed.preview.repeatX).toBe(8);
+  });
+
+  it("adds current preview defaults to older v1 projects", () => {
+    const legacy = createDocument() as unknown as { preview: Record<string, unknown> };
+    delete legacy.preview.wireframe;
+    delete legacy.preview.lightPosition;
+    const parsed = parseDocument(JSON.stringify(legacy));
+    expect(parsed.preview.wireframe).toBe(false);
+    expect(parsed.preview.lightPosition).toEqual({ x: -8, y: -10, z: 18 });
+  });
+});
