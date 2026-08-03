@@ -12,6 +12,7 @@
 .editor-paper-shadow { fill: #000; opacity: 0.2; transform: translate(.25px, .35px); }
 .editor-paper { fill: #f7f5f0; }
 .editor-grid { pointer-events: none; }
+.editor-grid-center { stroke: #0ea5e9; }
 .engraving-shape { cursor: move; stroke: none; }
 .engraving-shape.selected {
   fill: var(--primary);

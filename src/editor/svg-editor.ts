@@ -639,8 +639,14 @@ export class SvgEditor {
       { length: Math.max(0, this.document.height - 1) },
       (_, index) => `<line x1="0" y1="${index + 1}" x2="${this.document.width}" y2="${index + 1}"/>`,
     ).join("");
+    const centerX = this.document.width / 2;
+    const centerY = this.document.height / 2;
+    const centerLines = [
+      `<line class="editor-grid-center editor-grid-center-vertical" x1="${centerX}" y1="0" x2="${centerX}" y2="${this.document.height}"/>`,
+      `<line class="editor-grid-center editor-grid-center-horizontal" x1="0" y1="${centerY}" x2="${this.document.width}" y2="${centerY}"/>`,
+    ].join("");
 
-    return `<g class="editor-grid" fill="none" stroke="rgba(99,116,136,.5)" stroke-width="${strokeWidth}" vector-effect="non-scaling-stroke">${verticalLines}${horizontalLines}</g>`;
+    return `<g class="editor-grid" fill="none" stroke-width="${strokeWidth}" vector-effect="non-scaling-stroke"><g class="editor-grid-lines" stroke="rgba(99,116,136,.5)">${verticalLines}${horizontalLines}</g>${centerLines}</g>`;
   }
 
   private draftMarkup(): string {
