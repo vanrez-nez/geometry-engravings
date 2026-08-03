@@ -536,13 +536,13 @@ export class SvgEditor {
     this.svg.innerHTML = `
       <defs>
         <pattern id="unit-grid" width="1" height="1" patternUnits="userSpaceOnUse">
-          <path d="M 1 0 L 0 0 0 1" fill="none" stroke="rgba(99,116,136,.22)" stroke-width="${strokeWidth}" vector-effect="non-scaling-stroke"/>
+          <path d="M .02 0 V 1 M 0 .02 H 1" fill="none" stroke="rgba(99,116,136,.4)" stroke-width="${strokeWidth}" vector-effect="non-scaling-stroke"/>
         </pattern>
       </defs>
       <rect class="editor-paper-shadow" x="0" y="0" width="${this.document.width}" height="${this.document.height}"/>
       <rect class="editor-paper" x="0" y="0" width="${this.document.width}" height="${this.document.height}"/>
-      ${this.document.showGrid ? `<rect class="editor-grid" x="0" y="0" width="${this.document.width}" height="${this.document.height}" fill="url(#unit-grid)"/>` : ""}
       <g class="shape-layer">${shapeMarkup}</g>
+      ${this.document.showGrid ? `<rect class="editor-grid" x="0" y="0" width="${this.document.width}" height="${this.document.height}" fill="url(#unit-grid)"/>` : ""}
       ${draftMarkup}
       ${selectionMarkup}
       <rect class="tile-border" x="0" y="0" width="${this.document.width}" height="${this.document.height}" vector-effect="non-scaling-stroke"/>
