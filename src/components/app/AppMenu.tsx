@@ -10,6 +10,7 @@ import { activeEngraving } from "@/model/document";
 import { downloadText, exportResolvedSvg } from "@/export/svg";
 import { duplicateActiveDocument, importDocumentFromText, newDocument, downloadActiveDocument } from "@/store/document-actions";
 import { useWorkspaceStore } from "@/store/app";
+import { copySelectedShapesToClipboard, pasteShapesFromClipboard } from "@/store/clipboard-actions";
 
 function modifierLabel() { return /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl"; }
 function Shortcut({ keys }: { keys: string[] }) { return <KbdGroup className="ml-auto pl-8">{keys.map((key) => <Kbd key={key}>{key}</Kbd>)}</KbdGroup>; }
@@ -17,7 +18,7 @@ function Shortcut({ keys }: { keys: string[] }) { return <KbdGroup className="ml
 export function AppMenu({ onOpenDocuments }: { onOpenDocuments: () => void }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const document = useWorkspaceStore((state) => state.document);
-  const selectedShapeId = useWorkspaceStore((state) => state.selectedShapeId);
+  const selectedShapeIds = useWorkspaceStore((state) => state.selectedShapeIds);
   const canUndo = useWorkspaceStore((state) => state.historyPast.length > 0);
   const canRedo = useWorkspaceStore((state) => state.historyFuture.length > 0);
   const [renameOpen, setRenameOpen] = useState(false);
@@ -35,8 +36,7 @@ export function AppMenu({ onOpenDocuments }: { onOpenDocuments: () => void }) {
       register("Mod+Y", () => useWorkspaceStore.getState().redoHistory(), "Redo"),
       register("Mod+N", newDocument, "New Document"),
       register("Mod+O", onOpenDocuments, "Open Document"),
-      register("Mod+C", () => useWorkspaceStore.getState().emitEditorCommand("copy"), "Copy Shape"),
-      register("Mod+V", () => useWorkspaceStore.getState().emitEditorCommand("paste"), "Paste Shape"),
+      register("Mod+A", () => useWorkspaceStore.getState().selectAllShapes(), "Select All Shapes"),
       register("Backspace", () => useWorkspaceStore.getState().emitEditorCommand("delete"), "Delete Shape"),
       register("Delete", () => useWorkspaceStore.getState().emitEditorCommand("delete"), "Delete Shape"),
       register("Enter", () => useWorkspaceStore.getState().emitEditorCommand("finish"), "Finish Path"),
@@ -47,10 +47,10 @@ export function AppMenu({ onOpenDocuments }: { onOpenDocuments: () => void }) {
     return () => handles.forEach((handle) => handle.unregister());
   }, [onOpenDocuments]);
 
-  const emit = (id: "copy" | "paste" | "delete" | "fit") => useWorkspaceStore.getState().emitEditorCommand(id);
+  const emit = (id: "delete" | "fit") => useWorkspaceStore.getState().emitEditorCommand(id);
   return <div className="flex h-full min-w-0 items-center justify-self-start"><Menubar aria-label="Application menu" className="h-8 border-0 bg-transparent p-0 shadow-none">
     <MenubarMenu><MenubarTrigger>File</MenubarTrigger><MenubarContent><MenubarItem onSelect={newDocument}>New<Shortcut keys={[mod, "N"]} /></MenubarItem><MenubarItem onSelect={duplicateActiveDocument}>Make a Copy</MenubarItem><MenubarItem onSelect={onOpenDocuments}>Open…<Shortcut keys={[mod, "O"]} /></MenubarItem><MenubarSeparator /><MenubarSub><MenubarSubTrigger>Export</MenubarSubTrigger><MenubarSubContent><MenubarItem onSelect={downloadActiveDocument}>Document</MenubarItem><MenubarItem onSelect={() => downloadText(`${engraving.name}.svg`, exportResolvedSvg(engraving), "image/svg+xml")}>Active Engraving SVG</MenubarItem></MenubarSubContent></MenubarSub><MenubarSeparator /><MenubarItem onSelect={() => fileRef.current?.click()}>Load</MenubarItem></MenubarContent></MenubarMenu>
-    <MenubarMenu><MenubarTrigger>Edit</MenubarTrigger><MenubarContent><MenubarItem disabled={!canUndo} onSelect={() => useWorkspaceStore.getState().undoHistory()}>Undo<Shortcut keys={[mod, "Z"]} /></MenubarItem><MenubarItem disabled={!canRedo} onSelect={() => useWorkspaceStore.getState().redoHistory()}>Redo<Shortcut keys={[mod, "⇧", "Z"]} /></MenubarItem><MenubarSeparator /><MenubarItem disabled={!selectedShapeId} onSelect={() => emit("copy")}>Copy<Shortcut keys={[mod, "C"]} /></MenubarItem><MenubarItem onSelect={() => emit("paste")}>Paste<Shortcut keys={[mod, "V"]} /></MenubarItem><MenubarItem disabled={!selectedShapeId} onSelect={() => emit("delete")}>Delete<Shortcut keys={["⌫"]} /></MenubarItem></MenubarContent></MenubarMenu>
+    <MenubarMenu><MenubarTrigger>Edit</MenubarTrigger><MenubarContent><MenubarItem disabled={!canUndo} onSelect={() => useWorkspaceStore.getState().undoHistory()}>Undo<Shortcut keys={[mod, "Z"]} /></MenubarItem><MenubarItem disabled={!canRedo} onSelect={() => useWorkspaceStore.getState().redoHistory()}>Redo<Shortcut keys={[mod, "⇧", "Z"]} /></MenubarItem><MenubarSeparator /><MenubarItem onSelect={() => useWorkspaceStore.getState().selectAllShapes()}>Select All<Shortcut keys={[mod, "A"]} /></MenubarItem><MenubarSeparator /><MenubarItem disabled={selectedShapeIds.length === 0} onSelect={() => { void copySelectedShapesToClipboard(); }}>Copy<Shortcut keys={[mod, "C"]} /></MenubarItem><MenubarItem onSelect={() => { void pasteShapesFromClipboard(); }}>Paste<Shortcut keys={[mod, "V"]} /></MenubarItem><MenubarItem disabled={selectedShapeIds.length === 0} onSelect={() => emit("delete")}>Delete<Shortcut keys={["⌫"]} /></MenubarItem></MenubarContent></MenubarMenu>
     <MenubarMenu><MenubarTrigger>Engraving</MenubarTrigger><MenubarContent><MenubarItem onSelect={() => useWorkspaceStore.getState().addEngraving()}>Add Engraving</MenubarItem><MenubarItem onSelect={() => { setRenameDraft(engraving.name); setRenameOpen(true); }}>Rename Engraving</MenubarItem><MenubarSeparator /><MenubarItem disabled={document.engravings.length <= 1} variant="destructive" onSelect={() => useWorkspaceStore.getState().deleteEngraving()}>Delete Engraving</MenubarItem></MenubarContent></MenubarMenu>
     <MenubarMenu><MenubarTrigger>View</MenubarTrigger><MenubarContent><MenubarCheckboxItem checked={engraving.showGrid} onCheckedChange={(checked) => useWorkspaceStore.getState().updateActiveEngraving((draft) => { draft.showGrid = checked === true; })}>Grid Guidelines</MenubarCheckboxItem><MenubarCheckboxItem checked={engraving.preview.wireframe} onCheckedChange={(checked) => useWorkspaceStore.getState().updateActiveEngraving((draft) => { draft.preview.wireframe = checked === true; })}>Wireframe</MenubarCheckboxItem><MenubarSeparator /><MenubarItem onSelect={() => emit("fit")}>Fit Editor</MenubarItem></MenubarContent></MenubarMenu>
   </Menubar><input ref={fileRef} className="hidden" type="file" accept="application/json,.json" onChange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ""; if (file) void file.text().then((text) => { importDocumentFromText(text, file.name.replace(/\.engraving\.json$|\.json$/i, "")); setLoadStatus(`Loaded ${file.name}`); }).catch((error: unknown) => setLoadStatus(error instanceof Error ? error.message : "Load failed")); }} /><span aria-live="polite" className="truncate px-2 text-xs text-muted-foreground">{loadStatus}</span>

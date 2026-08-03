@@ -11,6 +11,7 @@ import {
 import { shapeBounds } from "../geometry/contours";
 import { isRepeatedTargetClick, shouldCloseContour } from "./close-gesture";
 import { moveBezierAnchor, moveBezierHandle } from "./bezier-controls";
+import { selectionRectangle, shapesContainedByRectangle } from "./selection";
 import type {
   BezierNode,
   ClosedContour,
@@ -22,9 +23,10 @@ import type {
 } from "../model/types";
 
 interface DragState {
-  kind: "move" | "resize" | "rotate" | "draw" | "pan" | "node" | "edit-node";
+  kind: "move" | "resize" | "rotate" | "draw" | "pan" | "node" | "edit-node" | "marquee";
   start: Point;
   before?: EngravingDocumentV1;
+  selectionBefore?: string[];
   handle?: string;
   nodeIndex?: number;
   bezierHandle?: "in" | "out";
@@ -51,7 +53,7 @@ export class SvgEditor {
   private document: EngravingDocumentV1;
   private tool: EditorTool = "select";
   private activeLevel = 1;
-  private selectedId: string | null = null;
+  private selectedIds: string[] = [];
   private drag: DragState | null = null;
   private drawingNodes: BezierNode[] = [];
   private drawStart: Point | null = null;
@@ -60,8 +62,8 @@ export class SvgEditor {
   private previousNodeClick: { point: Point; time: number } | null = null;
   private previousShapeClick: { id: string; time: number } | null = null;
   private editingPathId: string | null = null;
-  private copiedShape: EngravingShape | null = null;
-  private pasteCount = 0;
+  private marqueeCurrent: Point | null = null;
+  private spacePressed = false;
   private viewBox: ViewBox;
   private lastSize: string;
   private lastDocumentId: string;
@@ -72,7 +74,7 @@ export class SvgEditor {
     private readonly svg: SVGSVGElement,
     private readonly store: SvgEditorStore,
     private readonly status: HTMLElement,
-    private readonly onSelectionChange: (shape: EngravingShape | null) => void,
+    private readonly onSelectionChange: (shapes: EngravingShape[]) => void,
     private readonly onToolChange: (tool: EditorTool) => void,
   ) {
     this.document = store.value;
@@ -83,7 +85,7 @@ export class SvgEditor {
     this.unsubscribe = store.subscribe((document) => {
       if (document.id !== this.lastDocumentId) {
         this.lastDocumentId = document.id;
-        this.selectedId = null;
+        this.selectedIds = [];
         this.editingPathId = null;
         this.drawingNodes = [];
         this.previousNodeClick = null;
@@ -92,6 +94,7 @@ export class SvgEditor {
         this.drawStart = null;
         this.drawCurrent = null;
         this.drawHandleCurrent = null;
+        this.marqueeCurrent = null;
         this.document = document;
         this.viewBox = this.defaultViewBox();
       }
@@ -102,14 +105,13 @@ export class SvgEditor {
         this.viewBox = this.defaultViewBox();
       }
       this.document = document;
-      if (this.selectedId && !document.shapes.some((shape) => shape.id === this.selectedId)) {
-        this.selectedId = null;
-      }
+      const availableIds = new Set(document.shapes.map((shape) => shape.id));
+      this.selectedIds = this.selectedIds.filter((id) => availableIds.has(id));
       if (this.editingPathId && !document.shapes.some((shape) => shape.id === this.editingPathId && (shape.type === "polygon" || shape.type === "path"))) {
         this.editingPathId = null;
       }
       this.render();
-      this.onSelectionChange(this.selectedShape());
+      this.onSelectionChange(this.selectedShapes());
     });
   }
 
@@ -137,53 +139,13 @@ export class SvgEditor {
   }
 
   setSelectedLevel(level: number): void {
-    if (!this.selectedId) return;
+    if (this.selectedIds.length === 0) return;
+    const selected = new Set(this.selectedIds);
     this.store.update((document) => {
-      const shape = document.shapes.find((candidate) => candidate.id === this.selectedId);
-      if (shape) shape.level = level;
+      for (const shape of document.shapes) {
+        if (selected.has(shape.id)) shape.level = level;
+      }
     });
-  }
-
-  deleteSelected(): void {
-    if (!this.selectedId) return;
-    const id = this.selectedId;
-    this.store.update((document) => {
-      document.shapes = document.shapes.filter((shape) => shape.id !== id);
-    });
-    this.selectedId = null;
-  }
-
-  duplicateSelected(): void {
-    const selected = this.selectedShape();
-    if (!selected) return;
-    this.store.update((document) => {
-      const clone = structuredClone(selected);
-      clone.id = createId();
-      translateShape(clone, 1, 1);
-      document.shapes.push(clone);
-      this.selectedId = clone.id;
-    });
-  }
-
-  copySelected(): void {
-    const selected = this.selectedShape();
-    if (!selected) return;
-    this.copiedShape = structuredClone(selected);
-    this.pasteCount = 0;
-    this.status.textContent = `Copied ${shapeLabel(selected)}.`;
-  }
-
-  pasteCopied(): void {
-    if (!this.copiedShape) return;
-    this.pasteCount += 1;
-    const clone = structuredClone(this.copiedShape);
-    clone.id = createId();
-    translateShape(clone, this.pasteCount, this.pasteCount);
-    this.selectedId = clone.id;
-    this.editingPathId = null;
-    this.store.update((document) => document.shapes.push(clone));
-    this.returnToSelect();
-    this.status.textContent = `Pasted ${shapeLabel(clone)}.`;
   }
 
   finishCurrentPath(): void {
@@ -195,6 +157,9 @@ export class SvgEditor {
       this.editingPathId = null;
       this.status.textContent = "Select and drag shapes. Double-click polygons or Bézier shapes to edit their paths.";
       this.render();
+    } else if (this.tool === "select" && !this.drag && this.drawingNodes.length === 0) {
+      this.setSelection([]);
+      this.status.textContent = "Selection cleared.";
     } else {
       this.cancelDrawing();
     }
@@ -205,9 +170,13 @@ export class SvgEditor {
     this.render();
   }
 
-  setSelectedShape(id: string | null): void {
-    if (id === this.selectedId) return;
-    this.selectedId = id && this.document.shapes.some((shape) => shape.id === id) ? id : null;
+  setSelectedShapes(ids: string[]): void {
+    const available = new Set(ids);
+    const selectedIds = this.document.shapes
+      .filter((shape) => available.has(shape.id))
+      .map((shape) => shape.id);
+    if (sameIds(selectedIds, this.selectedIds)) return;
+    this.selectedIds = selectedIds;
     this.editingPathId = null;
     this.render();
   }
@@ -229,12 +198,22 @@ export class SvgEditor {
       }
     }, { signal });
     this.svg.addEventListener("wheel", (event) => this.zoom(event), { passive: false, signal });
+    this.svg.addEventListener("contextmenu", (event) => event.preventDefault(), { signal });
+    window.addEventListener("keydown", (event) => {
+      if (event.code !== "Space" || isEditableElement(event.target)) return;
+      this.spacePressed = true;
+      if (this.tool === "select") event.preventDefault();
+    }, { signal });
+    window.addEventListener("keyup", (event) => {
+      if (event.code === "Space") this.spacePressed = false;
+    }, { signal });
+    window.addEventListener("blur", () => { this.spacePressed = false; }, { signal });
   }
 
   private pointerDown(event: PointerEvent): void {
     const point = this.toDocumentPoint(event, !event.altKey);
     const rawPoint = this.toDocumentPoint(event, false);
-    if (event.button === 1 || event.button === 2 || event.shiftKey && this.tool === "select") {
+    if (event.button === 1 || event.button === 2 || (event.button === 0 && this.spacePressed)) {
       event.preventDefault();
       this.drag = { kind: "pan", start: rawPoint, viewBox: { ...this.viewBox } };
       this.svg.setPointerCapture(event.pointerId);
@@ -270,7 +249,7 @@ export class SvgEditor {
       return;
     }
     const handle = target.dataset.handle;
-    if (this.tool === "select" && handle && this.selectedId) {
+    if (this.tool === "select" && handle && this.selectedIds.length === 1) {
       this.drag = {
         kind: handle === "rotate" ? "rotate" : "resize",
         start: point,
@@ -292,16 +271,32 @@ export class SvgEditor {
       }
       this.previousShapeClick = id ? { id, time: now } : null;
       if (id !== this.editingPathId) this.editingPathId = null;
-      this.selectedId = id;
-      this.render();
-      this.onSelectionChange(this.selectedShape());
       if (id) {
+        if (event.shiftKey) {
+          const selected = new Set(this.selectedIds);
+          if (selected.has(id)) selected.delete(id);
+          else selected.add(id);
+          this.setSelection([...selected]);
+        } else if (!this.selectedIds.includes(id)) {
+          this.setSelection([id]);
+        }
+        if (!this.selectedIds.includes(id)) return;
         this.drag = {
           kind: "move",
           start: point,
           before: cloneDocument(this.document),
         };
         this.svg.setPointerCapture(event.pointerId);
+      } else {
+        this.drag = {
+          kind: "marquee",
+          start: rawPoint,
+          selectionBefore: event.shiftKey ? [...this.selectedIds] : [],
+        };
+        this.marqueeCurrent = rawPoint;
+        if (!event.shiftKey) this.setSelection([]);
+        this.svg.setPointerCapture(event.pointerId);
+        this.render();
       }
       return;
     }
@@ -315,8 +310,8 @@ export class SvgEditor {
       return;
     }
 
-    if (this.tool === "hole" && !this.selectedId) {
-      this.status.textContent = "Select a filled shape before adding a hole.";
+    if (this.tool === "hole" && this.selectedIds.length !== 1) {
+      this.status.textContent = "Select exactly one filled shape before adding a hole.";
       return;
     }
     this.drag = { kind: "node", start: point };
@@ -341,51 +336,64 @@ export class SvgEditor {
       this.render();
       return;
     }
-    if (!this.drag.before || !this.selectedId) return;
+    if (this.drag.kind === "marquee") {
+      this.marqueeCurrent = rawPoint;
+      this.render();
+      return;
+    }
+    if (!this.drag.before || this.selectedIds.length === 0) return;
     const draft = cloneDocument(this.drag.before);
-    const shape = draft.shapes.find((candidate) => candidate.id === this.selectedId);
-    if (!shape) return;
-    if (this.drag.kind === "edit-node") {
-      if (this.drag.nodeIndex === undefined) return;
-      const localPoint = transformPoint(
-        this.drag.bezierHandle ? rawPoint : point,
-        invertMatrix(shape.transform),
-      );
-      if (shape.type === "polygon") {
-        shape.points[this.drag.nodeIndex] = localPoint;
-      } else if (shape.type === "path") {
-        const node = shape.contour.nodes[this.drag.nodeIndex];
-        if (!node) return;
-        if (this.drag.bezierHandle) {
-          moveBezierHandle(node, this.drag.bezierHandle, localPoint, !event.altKey);
-        } else {
-          moveBezierAnchor(node, localPoint);
+    if (this.drag.kind === "move") {
+      const selected = new Set(this.selectedIds);
+      for (const shape of draft.shapes) {
+        if (selected.has(shape.id)) {
+          translateShape(shape, point[0] - this.drag.start[0], point[1] - this.drag.start[1]);
         }
       }
-    } else if (this.drag.kind === "move") {
-      translateShape(shape, point[0] - this.drag.start[0], point[1] - this.drag.start[1]);
     } else {
-      const original = this.drag.before.shapes.find((candidate) => candidate.id === this.selectedId);
-      if (!original) return;
-      const bounds = shapeBounds(original);
-      const centerX = (bounds.minX + bounds.maxX) / 2;
-      const centerY = (bounds.minY + bounds.maxY) / 2;
-      if (this.drag.kind === "rotate") {
-        const startAngle = Math.atan2(this.drag.start[1] - centerY, this.drag.start[0] - centerX);
-        const angle = Math.atan2(point[1] - centerY, point[0] - centerX) - startAngle;
-        shape.transform = multiplyMatrices(rotationMatrix(angle, centerX, centerY), original.transform);
-      } else {
-        const handle = this.drag.handle ?? "se";
-        const anchorX = handle.includes("w") ? bounds.maxX : bounds.minX;
-        const anchorY = handle.includes("n") ? bounds.maxY : bounds.minY;
-        const startWidth = Math.max(0.001, Math.abs(this.drag.start[0] - anchorX));
-        const startHeight = Math.max(0.001, Math.abs(this.drag.start[1] - anchorY));
-        const scaleX = Math.max(0.02, Math.abs(point[0] - anchorX) / startWidth);
-        const scaleY = Math.max(0.02, Math.abs(point[1] - anchorY) / startHeight);
-        shape.transform = multiplyMatrices(
-          scalingMatrix(scaleX, scaleY, anchorX, anchorY),
-          original.transform,
+      const selectedId = this.selectedIds[0];
+      const shape = draft.shapes.find((candidate) => candidate.id === selectedId);
+      if (!shape || !selectedId) return;
+      if (this.drag.kind === "edit-node") {
+        if (this.drag.nodeIndex === undefined) return;
+        const localPoint = transformPoint(
+          this.drag.bezierHandle ? rawPoint : point,
+          invertMatrix(shape.transform),
         );
+        if (shape.type === "polygon") {
+          shape.points[this.drag.nodeIndex] = localPoint;
+        } else if (shape.type === "path") {
+          const node = shape.contour.nodes[this.drag.nodeIndex];
+          if (!node) return;
+          if (this.drag.bezierHandle) {
+            moveBezierHandle(node, this.drag.bezierHandle, localPoint, !event.altKey);
+          } else {
+            moveBezierAnchor(node, localPoint);
+          }
+        }
+      } else {
+        const original = this.drag.before.shapes.find((candidate) => candidate.id === selectedId);
+        if (!original) return;
+        const bounds = shapeBounds(original);
+        const centerX = (bounds.minX + bounds.maxX) / 2;
+        const centerY = (bounds.minY + bounds.maxY) / 2;
+        if (this.drag.kind === "rotate") {
+          const startAngle = Math.atan2(this.drag.start[1] - centerY, this.drag.start[0] - centerX);
+          const angle = Math.atan2(point[1] - centerY, point[0] - centerX) - startAngle;
+          shape.transform = multiplyMatrices(rotationMatrix(angle, centerX, centerY), original.transform);
+        } else {
+          const handle = this.drag.handle ?? "se";
+          const anchorX = handle.includes("w") ? bounds.maxX : bounds.minX;
+          const anchorY = handle.includes("n") ? bounds.maxY : bounds.minY;
+          const startWidth = Math.max(0.001, Math.abs(this.drag.start[0] - anchorX));
+          const startHeight = Math.max(0.001, Math.abs(this.drag.start[1] - anchorY));
+          const scaleX = Math.max(0.02, Math.abs(point[0] - anchorX) / startWidth);
+          const scaleY = Math.max(0.02, Math.abs(point[1] - anchorY) / startHeight);
+          shape.transform = multiplyMatrices(
+            scalingMatrix(scaleX, scaleY, anchorX, anchorY),
+            original.transform,
+          );
+        }
       }
     }
     this.store.preview(draft);
@@ -394,7 +402,16 @@ export class SvgEditor {
   private pointerUp(event: PointerEvent): void {
     if (!this.drag) return;
     const point = this.toDocumentPoint(event, !event.altKey);
-    if (this.drag.kind === "draw" && this.drawStart) {
+    if (this.drag.kind === "marquee") {
+      const end = this.toDocumentPoint(event, false);
+      const hits = shapesContainedByRectangle(
+        this.document.shapes,
+        selectionRectangle(this.drag.start, end),
+        this.document.preview.curveTolerance,
+      );
+      this.setSelection([...(this.drag.selectionBefore ?? []), ...hits]);
+      this.marqueeCurrent = null;
+    } else if (this.drag.kind === "draw" && this.drawStart) {
       this.createPrimitive(this.drawStart, point);
     } else if (this.drag.kind === "node") {
       const isBezier = this.tool === "path" || this.tool === "hole";
@@ -425,6 +442,7 @@ export class SvgEditor {
     this.drawStart = null;
     this.drawCurrent = null;
     this.drawHandleCurrent = null;
+    this.marqueeCurrent = null;
     this.render();
   }
 
@@ -444,7 +462,7 @@ export class SvgEditor {
       ? { ...common, type: "ellipse", cx: x + width / 2, cy: y + height / 2, rx: width / 2, ry: height / 2 }
       : { ...common, type: "rectangle", x, y, width, height };
     this.store.update((document) => document.shapes.push(shape));
-    this.selectedId = shape.id;
+    this.setSelection([shape.id]);
   }
 
   private finishDrawing(): void {
@@ -452,8 +470,9 @@ export class SvgEditor {
       this.cancelDrawing();
       return;
     }
-    if (this.tool === "hole" && this.selectedId) {
-      const selectedId = this.selectedId;
+    const selectedShape = this.selectedShape();
+    if (this.tool === "hole" && selectedShape) {
+      const selectedId = selectedShape.id;
       const selected = this.document.shapes.find((shape) => shape.id === selectedId);
       if (!selected) return;
       const inverse = invertMatrix(selected.transform);
@@ -478,7 +497,7 @@ export class SvgEditor {
         ? { ...common, type: "polygon", points: this.drawingNodes.map((node) => node.point) }
         : { ...common, type: "path", contour: { nodes: structuredClone(this.drawingNodes) } };
       this.store.update((document) => document.shapes.push(shape));
-      this.selectedId = shape.id;
+      this.setSelection([shape.id]);
     }
     this.cancelDrawing();
     this.returnToSelect();
@@ -490,7 +509,7 @@ export class SvgEditor {
     this.svg.dataset.tool = "select";
     this.status.textContent = "Select and drag shapes. Double-click polygons or Bézier shapes to edit their paths.";
     this.onToolChange("select");
-    this.onSelectionChange(this.selectedShape());
+    this.onSelectionChange(this.selectedShapes());
     this.render();
   }
 
@@ -499,13 +518,16 @@ export class SvgEditor {
     this.previousNodeClick = null;
     this.drawCurrent = null;
     this.drawStart = null;
+    this.marqueeCurrent = null;
     this.drag = null;
     this.render();
   }
 
   private cancelGesture(): void {
+    const selectionBefore = this.drag?.kind === "marquee" ? this.drag.selectionBefore : undefined;
     if (this.drag?.before) this.store.cancelGesture(this.drag.before);
     this.cancelDrawing();
+    if (selectionBefore) this.setSelection(selectionBefore);
   }
 
   private zoom(event: WheelEvent): void {
@@ -527,8 +549,9 @@ export class SvgEditor {
   private render(): void {
     this.svg.setAttribute("viewBox", `${this.viewBox.x} ${this.viewBox.y} ${this.viewBox.width} ${this.viewBox.height}`);
     const strokeWidth = this.viewBox.width / Math.max(this.svg.clientWidth, 400);
+    const selectedIds = new Set(this.selectedIds);
     const shapeMarkup = this.document.shapes.map((shape) => {
-      const selected = shape.id === this.selectedId ? " selected" : "";
+      const selected = selectedIds.has(shape.id) ? " selected" : "";
       return `<path class="engraving-shape${selected}" data-shape-id="${shape.id}" d="${shapePath(shape)}" transform="${matrixAttribute(shape.transform)}" fill="${depthColor(shape.level, this.document.levels, this.document.invert)}" fill-rule="evenodd"/>`;
     }).join("");
     const draftMarkup = this.draftMarkup();
@@ -541,7 +564,6 @@ export class SvgEditor {
       ${gridMarkup}
       ${draftMarkup}
       ${selectionMarkup}
-      <rect class="tile-border" x="0" y="0" width="${this.document.width}" height="${this.document.height}" vector-effect="non-scaling-stroke"/>
     `;
   }
 
@@ -559,6 +581,10 @@ export class SvgEditor {
   }
 
   private draftMarkup(): string {
+    if (this.drag?.kind === "marquee" && this.marqueeCurrent) {
+      const rectangle = selectionRectangle(this.drag.start, this.marqueeCurrent);
+      return `<rect class="selection-marquee" x="${rectangle.x}" y="${rectangle.y}" width="${rectangle.width}" height="${rectangle.height}" vector-effect="non-scaling-stroke"/>`;
+    }
     if (this.drawStart && this.drawCurrent && (this.tool === "rectangle" || this.tool === "ellipse")) {
       const x = Math.min(this.drawStart[0], this.drawCurrent[0]);
       const y = Math.min(this.drawStart[1], this.drawCurrent[1]);
@@ -595,12 +621,19 @@ export class SvgEditor {
   }
 
   private selectionMarkup(strokeWidth: number): string {
-    const selected = this.selectedShape();
+    const selectedShapes = this.selectedShapes();
+    if (selectedShapes.length === 0) return "";
+    const selected = selectedShapes[0];
     if (!selected) return "";
     if ((selected.type === "polygon" || selected.type === "path") && selected.id === this.editingPathId) {
       return this.pathEditMarkup(selected, strokeWidth);
     }
-    const bounds = shapeBounds(selected);
+    const bounds = combinedBounds(selectedShapes);
+    if (selectedShapes.length > 1) {
+      return `<g class="selection-overlay multi-selection-overlay">
+        <rect x="${bounds.minX}" y="${bounds.minY}" width="${bounds.maxX - bounds.minX}" height="${bounds.maxY - bounds.minY}" vector-effect="non-scaling-stroke"/>
+      </g>`;
+    }
     const size = Math.max(0.12, strokeWidth * 5);
     const rotateY = bounds.minY - size * 4;
     const handles = [
@@ -657,20 +690,38 @@ export class SvgEditor {
   }
 
   private selectedShape(): EngravingShape | null {
-    return this.document.shapes.find((shape) => shape.id === this.selectedId) ?? null;
+    if (this.selectedIds.length !== 1) return null;
+    return this.document.shapes.find((shape) => shape.id === this.selectedIds[0]) ?? null;
+  }
+
+  private selectedShapes(): EngravingShape[] {
+    const selected = new Set(this.selectedIds);
+    return this.document.shapes.filter((shape) => selected.has(shape.id));
+  }
+
+  private setSelection(ids: string[]): void {
+    const selected = new Set(ids);
+    this.selectedIds = this.document.shapes
+      .filter((shape) => selected.has(shape.id))
+      .map((shape) => shape.id);
+    if (this.selectedIds.length !== 1 || this.selectedIds[0] !== this.editingPathId) {
+      this.editingPathId = null;
+    }
+    this.render();
+    this.onSelectionChange(this.selectedShapes());
   }
 
   private enterPathEdit(id: string): void {
     const shape = this.document.shapes.find((candidate) => candidate.id === id);
     if (shape?.type !== "polygon" && shape?.type !== "path") return;
-    this.selectedId = id;
+    this.setSelection([id]);
     this.editingPathId = id;
     this.drag = null;
     this.status.textContent = shape.type === "path"
       ? "Editing Bézier path. Drag anchors or tangent handles; hold Alt to break handle symmetry."
       : "Editing polygon vertices. Drag anchors to reshape; press Escape to finish.";
     this.render();
-    this.onSelectionChange(shape);
+    this.onSelectionChange([shape]);
   }
 
   private toDocumentPoint(event: MouseEvent, snap: boolean): Point {
@@ -775,6 +826,21 @@ function format(value: number): string {
   return Number(value.toFixed(3)).toString();
 }
 
-function shapeLabel(shape: EngravingShape): string {
-  return shape.type === "path" ? "Bézier shape" : shape.type;
+function combinedBounds(shapes: EngravingShape[]): ReturnType<typeof shapeBounds> {
+  const bounds = shapes.map(shapeBounds);
+  return {
+    minX: Math.min(...bounds.map((value) => value.minX)),
+    minY: Math.min(...bounds.map((value) => value.minY)),
+    maxX: Math.max(...bounds.map((value) => value.maxX)),
+    maxY: Math.max(...bounds.map((value) => value.maxY)),
+  };
+}
+
+function sameIds(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((id, index) => id === b[index]);
+}
+
+function isEditableElement(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement
+    && (target.isContentEditable || target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement);
 }

@@ -15,16 +15,15 @@ import type { EditorTool, EngravingDocumentV1, EngravingDocumentV3, EngravingSha
 
 type HistorySnapshot = {
   document: EngravingDocumentV3;
-  selectedShapeId: string | null;
+  selectedShapeIds: string[];
 };
 
 type HistoryTransaction = { scope: string; snapshot: HistorySnapshot };
 export type HistoryMode = "checkpoint" | "skip";
-export type EditorCommand = "cancel" | "copy" | "delete" | "finish" | "fit" | "paste";
+export type EditorCommand = "cancel" | "delete" | "finish" | "fit";
 
 interface WorkspaceStore {
   activeTool: EditorTool;
-  clipboardShape: EngravingShape | null;
   document: EngravingDocumentV3;
   editorCommand: { id: EditorCommand; issuedAt: number } | null;
   editorStatus: string;
@@ -32,17 +31,16 @@ interface WorkspaceStore {
   historyPast: HistorySnapshot[];
   historyTransaction: HistoryTransaction | null;
   pasteCount: number;
-  selectedShapeId: string | null;
+  selectedShapeIds: string[];
   addEngraving: () => void;
   beginHistoryTransaction: (scope?: string) => void;
   cancelHistoryTransaction: (scope?: string) => void;
   clearHistory: () => void;
   commitHistoryTransaction: (scope?: string) => void;
-  copySelectedShape: () => void;
   deleteEngraving: (id?: string) => void;
-  deleteSelectedShape: () => void;
+  deleteSelectedShapes: () => void;
   emitEditorCommand: (id: EditorCommand) => void;
-  pasteShape: () => void;
+  pasteShapes: (shapes: EngravingShape[]) => void;
   redoHistory: () => void;
   renameEngraving: (id: string, name: string) => void;
   reorderEngraving: (sourceId: string, targetId: string, edge: "top" | "bottom" | null) => void;
@@ -51,7 +49,9 @@ interface WorkspaceStore {
   setActiveTool: (tool: EditorTool) => void;
   setDocument: (document: EngravingDocumentV3) => void;
   setEditorStatus: (status: string) => void;
-  setSelectedShapeId: (id: string | null) => void;
+  resetPasteSequence: () => void;
+  selectAllShapes: () => void;
+  setSelectedShapeIds: (ids: string[]) => void;
   undoHistory: () => void;
   updateActiveEngraving: (mutator: (draft: EngravingDocumentV1) => void, history?: HistoryMode) => void;
 }
@@ -60,7 +60,7 @@ const MAX_HISTORY = 50;
 const DEFAULT_SCOPE = "global";
 
 function snapshot(state: WorkspaceStore): HistorySnapshot {
-  return { document: cloneEngravingDocument(state.document), selectedShapeId: state.selectedShapeId };
+  return { document: cloneEngravingDocument(state.document), selectedShapeIds: [...state.selectedShapeIds] };
 }
 
 function checkpoint(state: WorkspaceStore): Pick<WorkspaceStore, "historyPast" | "historyFuture" | "historyTransaction"> {
@@ -72,10 +72,19 @@ function checkpoint(state: WorkspaceStore): Pick<WorkspaceStore, "historyPast" |
 }
 
 function documentPatch(state: WorkspaceStore, document: EngravingDocumentV3, history: HistoryMode) {
+  const clamped = clampEngravingDocument(document);
   return {
-    document: clampEngravingDocument(document),
+    document: clamped,
+    selectedShapeIds: orderedSelection(clamped, state.selectedShapeIds),
     ...(history === "checkpoint" ? checkpoint(state) : {}),
   };
+}
+
+function orderedSelection(document: EngravingDocumentV3, ids: string[]): string[] {
+  const selected = new Set(ids);
+  return activeEngraving(document).shapes
+    .filter((shape) => selected.has(shape.id))
+    .map((shape) => shape.id);
 }
 
 function nextEngravingName(document: EngravingDocumentV3): string {
@@ -87,7 +96,6 @@ function nextEngravingName(document: EngravingDocumentV3): string {
 
 export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
   activeTool: "select",
-  clipboardShape: null,
   document: createEngravingDocument(),
   editorCommand: null,
   editorStatus: "Select and drag shapes.",
@@ -95,13 +103,13 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
   historyPast: [],
   historyTransaction: null,
   pasteCount: 0,
-  selectedShapeId: null,
+  selectedShapeIds: [],
   addEngraving: () => set((state) => {
     const document = cloneEngravingDocument(state.document);
     const engraving = createDocument(nextEngravingName(document));
     document.engravings.push(engraving);
     document.activeEngravingId = engraving.id;
-    return { ...documentPatch(state, document, "checkpoint"), selectedShapeId: null };
+    return { ...documentPatch(state, document, "checkpoint"), selectedShapeIds: [] };
   }),
   beginHistoryTransaction: (scope = DEFAULT_SCOPE) => set((state) => state.historyTransaction ? state : { historyTransaction: { scope, snapshot: snapshot(state) } }),
   cancelHistoryTransaction: (scope) => set((state) => !state.historyTransaction || (scope && state.historyTransaction.scope !== scope) ? state : { historyTransaction: null }),
@@ -109,12 +117,9 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
   commitHistoryTransaction: (scope) => set((state) => {
     const transaction = state.historyTransaction;
     if (!transaction || (scope && transaction.scope !== scope)) return state;
-    if (JSON.stringify(transaction.snapshot.document) === JSON.stringify(state.document) && transaction.snapshot.selectedShapeId === state.selectedShapeId) return { historyTransaction: null };
+    if (JSON.stringify(transaction.snapshot.document) === JSON.stringify(state.document)
+      && JSON.stringify(transaction.snapshot.selectedShapeIds) === JSON.stringify(state.selectedShapeIds)) return { historyTransaction: null };
     return { historyPast: [...state.historyPast, transaction.snapshot].slice(-MAX_HISTORY), historyFuture: [], historyTransaction: null };
-  }),
-  copySelectedShape: () => set((state) => {
-    const shape = activeEngraving(state.document).shapes.find((candidate) => candidate.id === state.selectedShapeId);
-    return shape ? { clipboardShape: structuredClone(shape), pasteCount: 0, editorStatus: `Copied ${shape.type}.` } : state;
   }),
   deleteEngraving: (id) => set((state) => {
     if (state.document.engravings.length <= 1) return state;
@@ -124,30 +129,47 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
     if (index < 0) return state;
     document.engravings.splice(index, 1);
     document.activeEngravingId = document.engravings[Math.min(index, document.engravings.length - 1)]!.id;
-    return { ...documentPatch(state, document, "checkpoint"), selectedShapeId: null };
+    return { ...documentPatch(state, document, "checkpoint"), selectedShapeIds: [] };
   }),
-  deleteSelectedShape: () => set((state) => {
-    if (!state.selectedShapeId) return state;
+  deleteSelectedShapes: () => set((state) => {
+    if (state.selectedShapeIds.length === 0) return state;
     const document = cloneEngravingDocument(state.document);
     const engraving = activeEngraving(document);
-    engraving.shapes = engraving.shapes.filter((shape) => shape.id !== state.selectedShapeId);
-    return { ...documentPatch(state, document, "checkpoint"), selectedShapeId: null };
+    const selected = new Set(state.selectedShapeIds);
+    const deleted = engraving.shapes.filter((shape) => selected.has(shape.id)).length;
+    engraving.shapes = engraving.shapes.filter((shape) => !selected.has(shape.id));
+    return {
+      ...documentPatch(state, document, "checkpoint"),
+      selectedShapeIds: [],
+      editorStatus: `Deleted ${deleted} ${deleted === 1 ? "shape" : "shapes"}.`,
+    };
   }),
   emitEditorCommand: (id) => set({ editorCommand: { id, issuedAt: Date.now() } }),
-  pasteShape: () => set((state) => {
-    if (!state.clipboardShape) return state;
+  pasteShapes: (shapes) => set((state) => {
+    if (shapes.length === 0) return state;
     const document = cloneEngravingDocument(state.document);
-    const clone = structuredClone(state.clipboardShape);
     const pasteCount = state.pasteCount + 1;
-    clone.id = createId();
-    translateShape(clone, pasteCount, pasteCount);
-    activeEngraving(document).shapes.push(clone);
-    return { ...documentPatch(state, document, "checkpoint"), activeTool: "select", pasteCount, selectedShapeId: clone.id, editorStatus: `Pasted ${clone.type}.` };
+    const engraving = activeEngraving(document);
+    const clones = shapes.map((shape) => {
+      const clone = structuredClone(shape);
+      clone.id = createId();
+      clone.level = Math.max(1, Math.min(engraving.levels - 1, Math.round(clone.level)));
+      translateShape(clone, pasteCount, pasteCount);
+      return clone;
+    });
+    engraving.shapes.push(...clones);
+    return {
+      ...documentPatch(state, document, "checkpoint"),
+      activeTool: "select",
+      pasteCount,
+      selectedShapeIds: clones.map((shape) => shape.id),
+      editorStatus: `Pasted ${clones.length} ${clones.length === 1 ? "shape" : "shapes"}.`,
+    };
   }),
   redoHistory: () => set((state) => {
     const next = state.historyFuture[0];
     if (!next) return state;
-    return { document: cloneEngravingDocument(next.document), selectedShapeId: next.selectedShapeId, historyPast: [...state.historyPast, snapshot(state)].slice(-MAX_HISTORY), historyFuture: state.historyFuture.slice(1), historyTransaction: null };
+    return { document: cloneEngravingDocument(next.document), selectedShapeIds: [...next.selectedShapeIds], historyPast: [...state.historyPast, snapshot(state)].slice(-MAX_HISTORY), historyFuture: state.historyFuture.slice(1), historyTransaction: null };
   }),
   renameEngraving: (id, rawName) => set((state) => {
     const name = rawName.trim().slice(0, 80);
@@ -177,15 +199,20 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
     document.activeEngravingId = engraving.id;
     return documentPatch(state, document, history);
   }),
-  selectEngraving: (id) => set((state) => state.document.engravings.some((engraving) => engraving.id === id) ? { document: { ...state.document, activeEngravingId: id }, selectedShapeId: null } : state),
+  resetPasteSequence: () => set({ pasteCount: 0 }),
+  selectAllShapes: () => set((state) => ({
+    activeTool: "select",
+    selectedShapeIds: activeEngraving(state.document).shapes.map((shape) => shape.id),
+  })),
+  selectEngraving: (id) => set((state) => state.document.engravings.some((engraving) => engraving.id === id) ? { document: { ...state.document, activeEngravingId: id }, selectedShapeIds: [] } : state),
   setActiveTool: (tool) => set({ activeTool: tool }),
-  setDocument: (document) => set({ document: clampEngravingDocument(cloneEngravingDocument(document)), selectedShapeId: null, historyPast: [], historyFuture: [], historyTransaction: null, activeTool: "select" }),
+  setDocument: (document) => set({ document: clampEngravingDocument(cloneEngravingDocument(document)), selectedShapeIds: [], historyPast: [], historyFuture: [], historyTransaction: null, activeTool: "select" }),
   setEditorStatus: (editorStatus) => set({ editorStatus }),
-  setSelectedShapeId: (selectedShapeId) => set({ selectedShapeId }),
+  setSelectedShapeIds: (ids) => set((state) => ({ selectedShapeIds: orderedSelection(state.document, ids) })),
   undoHistory: () => set((state) => {
     const previous = state.historyPast.at(-1);
     if (!previous) return state;
-    return { document: cloneEngravingDocument(previous.document), selectedShapeId: previous.selectedShapeId, historyPast: state.historyPast.slice(0, -1), historyFuture: [snapshot(state), ...state.historyFuture].slice(0, MAX_HISTORY), historyTransaction: null };
+    return { document: cloneEngravingDocument(previous.document), selectedShapeIds: [...previous.selectedShapeIds], historyPast: state.historyPast.slice(0, -1), historyFuture: [snapshot(state), ...state.historyFuture].slice(0, MAX_HISTORY), historyTransaction: null };
   }),
   updateActiveEngraving: (mutator, history = "checkpoint") => set((state) => {
     const document = cloneEngravingDocument(state.document);

@@ -363,7 +363,7 @@ function clampNumber(value: number, minimum: number, maximum: number): number {
   return Math.min(maximum, Math.max(minimum, value));
 }
 
-function isShape(value: unknown): value is EngravingShape {
+export function isShape(value: unknown): value is EngravingShape {
   if (!value || typeof value !== "object") return false;
   const shape = value as Partial<EngravingShape>;
   const common = typeof shape.id === "string"
@@ -371,7 +371,8 @@ function isShape(value: unknown): value is EngravingShape {
     && Array.isArray(shape.transform)
     && shape.transform.length === 6
     && shape.transform.every(Number.isFinite)
-    && Array.isArray(shape.holes);
+    && Array.isArray(shape.holes)
+    && shape.holes.every(isContour);
   if (!common) return false;
   if (shape.type === "rectangle") {
     return Number.isFinite(shape.x) && Number.isFinite(shape.y)
@@ -381,7 +382,22 @@ function isShape(value: unknown): value is EngravingShape {
     return Number.isFinite(shape.cx) && Number.isFinite(shape.cy)
       && Number.isFinite(shape.rx) && Number.isFinite(shape.ry);
   }
-  if (shape.type === "polygon") return Array.isArray(shape.points) && shape.points.length >= 3;
-  if (shape.type === "path") return !!shape.contour && Array.isArray(shape.contour.nodes) && shape.contour.nodes.length >= 3;
+  if (shape.type === "polygon") return Array.isArray(shape.points) && shape.points.length >= 3 && shape.points.every(isPoint);
+  if (shape.type === "path") return isContour(shape.contour);
   return false;
+}
+
+function isContour(value: unknown): value is ClosedContour {
+  if (!value || typeof value !== "object") return false;
+  const contour = value as Partial<ClosedContour>;
+  return Array.isArray(contour.nodes)
+    && contour.nodes.length >= 3
+    && contour.nodes.every((node) => isPoint(node.point) && isPoint(node.in) && isPoint(node.out));
+}
+
+function isPoint(value: unknown): value is Point {
+  return Array.isArray(value)
+    && value.length === 2
+    && Number.isFinite(value[0])
+    && Number.isFinite(value[1]);
 }

@@ -12,14 +12,22 @@
 .editor-paper-shadow { fill: #000; opacity: 0.2; transform: translate(.25px, .35px); }
 .editor-paper { fill: #f7f5f0; }
 .editor-grid { pointer-events: none; }
-.tile-border { fill: none; stroke: var(--primary); stroke-width: 1.5px; pointer-events: none; }
 .engraving-shape { cursor: move; stroke: none; }
-.engraving-shape.selected { stroke: none; }
+.engraving-shape.selected {
+  fill: var(--primary);
+}
 .draft-shape {
   fill: color-mix(in oklab, var(--primary) 28%, transparent);
   stroke: var(--primary);
   stroke-width: .08px;
   stroke-dasharray: .25 .18;
+}
+.selection-marquee {
+  fill: color-mix(in oklab, var(--primary) 14%, transparent);
+  stroke: var(--primary);
+  stroke-width: 1px;
+  stroke-dasharray: 4 3;
+  pointer-events: none;
 }
 .draft-path polyline,
 .draft-path > path {

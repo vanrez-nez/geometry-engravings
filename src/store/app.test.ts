@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { activeEngraving, createEngravingDocument } from "@/model/document";
+import { activeEngraving, createEngravingDocument, IDENTITY_MATRIX } from "@/model/document";
+import type { EngravingShape } from "@/model/types";
 import { useWorkspaceStore } from "./app";
 
 describe("workspace store", () => {
   beforeEach(() => {
     useWorkspaceStore.getState().setDocument(createEngravingDocument());
+    useWorkspaceStore.getState().resetPasteSequence();
   });
 
   it("keeps settings independent for every engraving", () => {
@@ -48,4 +50,51 @@ describe("workspace store", () => {
     }
     expect(useWorkspaceStore.getState().historyPast).toHaveLength(50);
   });
+
+  it("keeps multi-selection ordered and deletes it as one undoable operation", () => {
+    useWorkspaceStore.getState().updateActiveEngraving((engraving) => {
+      engraving.shapes.push(rectangle("back", 1), rectangle("middle", 1), rectangle("front", 1));
+    });
+    useWorkspaceStore.getState().clearHistory();
+    useWorkspaceStore.getState().setSelectedShapeIds(["front", "back", "missing"]);
+    expect(useWorkspaceStore.getState().selectedShapeIds).toEqual(["back", "front"]);
+
+    useWorkspaceStore.getState().deleteSelectedShapes();
+    expect(activeEngraving(useWorkspaceStore.getState().document).shapes.map((shape) => shape.id)).toEqual(["middle"]);
+    expect(useWorkspaceStore.getState().selectedShapeIds).toEqual([]);
+
+    useWorkspaceStore.getState().undoHistory();
+    expect(activeEngraving(useWorkspaceStore.getState().document).shapes.map((shape) => shape.id)).toEqual(["back", "middle", "front"]);
+    expect(useWorkspaceStore.getState().selectedShapeIds).toEqual(["back", "front"]);
+  });
+
+  it("pastes an ordered batch with unique IDs, a shared offset, and target-level clamping", () => {
+    const copied = [rectangle("source-a", 1), rectangle("source-b", 7)];
+    useWorkspaceStore.getState().pasteShapes(copied);
+    const engraving = activeEngraving(useWorkspaceStore.getState().document);
+    expect(engraving.shapes).toHaveLength(2);
+    expect(engraving.shapes.map((shape) => shape.id)).not.toEqual(copied.map((shape) => shape.id));
+    expect(new Set(engraving.shapes.map((shape) => shape.id)).size).toBe(2);
+    expect(engraving.shapes.map((shape) => shape.level)).toEqual([1, 1]);
+    expect(engraving.shapes.map((shape) => shape.transform.slice(4))).toEqual([[1, 1], [1, 1]]);
+    expect(useWorkspaceStore.getState().selectedShapeIds).toEqual(engraving.shapes.map((shape) => shape.id));
+
+    useWorkspaceStore.getState().pasteShapes(copied);
+    expect(activeEngraving(useWorkspaceStore.getState().document).shapes.slice(2).map((shape) => shape.transform.slice(4)))
+      .toEqual([[2, 2], [2, 2]]);
+  });
+
+  it("selects all shapes and clears selection when changing engravings", () => {
+    useWorkspaceStore.getState().updateActiveEngraving((engraving) => {
+      engraving.shapes.push(rectangle("one", 1), rectangle("two", 1));
+    });
+    useWorkspaceStore.getState().selectAllShapes();
+    expect(useWorkspaceStore.getState().selectedShapeIds).toEqual(["one", "two"]);
+    useWorkspaceStore.getState().addEngraving();
+    expect(useWorkspaceStore.getState().selectedShapeIds).toEqual([]);
+  });
 });
+
+function rectangle(id: string, level: number): EngravingShape {
+  return { id, type: "rectangle", level, transform: IDENTITY_MATRIX, holes: [], x: 0, y: 0, width: 2, height: 2 };
+}
