@@ -533,20 +533,29 @@ export class SvgEditor {
     }).join("");
     const draftMarkup = this.draftMarkup();
     const selectionMarkup = this.selectionMarkup(strokeWidth);
+    const gridMarkup = this.document.showGrid ? this.gridMarkup(strokeWidth) : "";
     this.svg.innerHTML = `
-      <defs>
-        <pattern id="unit-grid" width="1" height="1" patternUnits="userSpaceOnUse">
-          <path d="M .02 0 V 1 M 0 .02 H 1" fill="none" stroke="rgba(99,116,136,.4)" stroke-width="${strokeWidth}" vector-effect="non-scaling-stroke"/>
-        </pattern>
-      </defs>
       <rect class="editor-paper-shadow" x="0" y="0" width="${this.document.width}" height="${this.document.height}"/>
       <rect class="editor-paper" x="0" y="0" width="${this.document.width}" height="${this.document.height}"/>
       <g class="shape-layer">${shapeMarkup}</g>
-      ${this.document.showGrid ? `<rect class="editor-grid" x="0" y="0" width="${this.document.width}" height="${this.document.height}" fill="url(#unit-grid)"/>` : ""}
+      ${gridMarkup}
       ${draftMarkup}
       ${selectionMarkup}
       <rect class="tile-border" x="0" y="0" width="${this.document.width}" height="${this.document.height}" vector-effect="non-scaling-stroke"/>
     `;
+  }
+
+  private gridMarkup(strokeWidth: number): string {
+    const verticalLines = Array.from(
+      { length: Math.max(0, this.document.width - 1) },
+      (_, index) => `<line x1="${index + 1}" y1="0" x2="${index + 1}" y2="${this.document.height}"/>`,
+    ).join("");
+    const horizontalLines = Array.from(
+      { length: Math.max(0, this.document.height - 1) },
+      (_, index) => `<line x1="0" y1="${index + 1}" x2="${this.document.width}" y2="${index + 1}"/>`,
+    ).join("");
+
+    return `<g class="editor-grid" fill="none" stroke="rgba(99,116,136,.5)" stroke-width="${strokeWidth}" vector-effect="non-scaling-stroke">${verticalLines}${horizontalLines}</g>`;
   }
 
   private draftMarkup(): string {
