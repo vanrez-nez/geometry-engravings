@@ -54,6 +54,15 @@ describe("Geometry Engravings MCP API", () => {
     expect(activeEngraving(useWorkspaceStore.getState().document).shapes).toEqual([]);
   });
 
+  it("rejects fractional MCP placements without taking a safety snapshot", async () => {
+    const api = createApi(storage, () => `snapshot-${nextSnapshot++}`);
+    await expect(api.handlers.add_shapes?.({
+      shapes: [{ type: "rectangle", x: 1.25, y: 2, width: 4, height: 3 }],
+    })).rejects.toThrow("must use integer grid placements");
+    expect(await api.handlers.list_snapshots?.({})).toEqual([]);
+    expect(activeEngraving(useWorkspaceStore.getState().document).shapes).toEqual([]);
+  });
+
   it("restores a manual snapshot and snapshots the state being replaced", async () => {
     const api = createApi(storage, () => `snapshot-${nextSnapshot++}`);
     const manual = await api.handlers.create_snapshot?.({ label: "clean" }) as { id: string };

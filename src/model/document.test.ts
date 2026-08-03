@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyMatrix,
+  clampDocument,
   createDocument,
   createEngravingDocument,
   createProject,
@@ -8,6 +10,7 @@ import {
   parseEngravingDocument,
   parseProject,
   remapLevels,
+  shapeUsesSnappedUnits,
 } from "./document";
 
 describe("engraving document", () => {
@@ -37,6 +40,51 @@ describe("engraving document", () => {
     remapLevels(document, 5);
     expect(document.shapes[0]?.level).toBe(2);
     expect(document.activeLevel).toBe(2);
+  });
+
+  it("normalizes fractional primitive placement onto the integer grid", () => {
+    const document = createDocument();
+    document.shapes.push({
+      id: "fractional",
+      type: "rectangle",
+      level: 1,
+      transform: [1, 0, 0, 1, 0, 0],
+      holes: [],
+      x: 1.25,
+      y: 2.5,
+      width: 3.5,
+      height: 4.25,
+    });
+
+    clampDocument(document);
+
+    const shape = document.shapes[0]!;
+    expect(shapeUsesSnappedUnits(shape)).toBe(true);
+    if (shape.type !== "rectangle") throw new Error("expected rectangle");
+    expect([
+      applyMatrix([shape.x, shape.y], shape.transform),
+      applyMatrix([shape.x + shape.width, shape.y + shape.height], shape.transform),
+    ]).toEqual([[1, 3], [5, 7]]);
+  });
+
+  it("bakes transformed polygon anchors and handles onto integer units", () => {
+    const document = createDocument();
+    document.shapes.push({
+      id: "polygon",
+      type: "polygon",
+      level: 1,
+      transform: [1, 0, 0, 1, 0.4, 0.6],
+      holes: [],
+      points: [[0, 0], [3, 0], [0, 3]],
+    });
+
+    clampDocument(document);
+
+    const shape = document.shapes[0]!;
+    expect(shapeUsesSnappedUnits(shape)).toBe(true);
+    expect(shape.transform).toEqual([1, 0, 0, 1, 0, 0]);
+    if (shape.type !== "polygon") throw new Error("expected polygon");
+    expect(shape.points).toEqual([[0, 1], [3, 1], [0, 4]]);
   });
 
   it("rejects unrelated JSON and clamps imported settings", () => {

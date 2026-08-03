@@ -9,6 +9,7 @@ import {
   isShape,
   migrateEngravingDocument,
   remapLevels,
+  shapeUsesSnappedUnits,
 } from "@/model/document";
 import type {
   EngravingDocumentV1,
@@ -478,6 +479,9 @@ function validateShape(shape: EngravingShape, engraving: EngravingDocumentV1): v
   }
   if (shape.type === "ellipse" && (shape.rx <= 0 || shape.ry <= 0)) {
     throw new Error(`ellipse ${shape.id} must have positive radii`);
+  }
+  if (!shapeUsesSnappedUnits(shape)) {
+    throw new Error(`shape ${shape.id} must use integer grid placements`);
   }
   const polygon = shapeToPolygon(shape, engraving.preview.curveTolerance);
   if (polygon.length === 0 || multiPolygonArea([polygon]) <= 1e-12) {

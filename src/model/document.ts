@@ -10,6 +10,7 @@ import type {
 } from "./types";
 
 export const IDENTITY_MATRIX: Matrix2D = [1, 0, 0, 1, 0, 0];
+const GRID_EPSILON = 1e-6;
 export const STORAGE_KEY = "geometry-engravings:project:v2";
 export const LEGACY_STORAGE_KEY = "geometry-engravings:document:v1";
 export const DOCUMENT_LIBRARY_STORAGE_KEY = "geometry-engravings-document-library";
@@ -143,6 +144,7 @@ export function clampDocument(document: EngravingDocumentV1): EngravingDocumentV
     document.preview.lightPosition.z = 0.01;
   }
   for (const shape of document.shapes) {
+    snapShapeToGrid(shape);
     shape.level = clampInteger(shape.level, 1, document.levels - 1);
   }
   return document;
@@ -249,6 +251,162 @@ export function scalingMatrix(
 
 export function translateShape(shape: EngravingShape, dx: number, dy: number): void {
   shape.transform = multiplyMatrices(translationMatrix(dx, dy), shape.transform);
+}
+
+export function shapeUsesSnappedUnits(shape: EngravingShape): boolean {
+  return shapeGridPoints(shape).every((point) => {
+    const [x, y] = applyMatrix(point, shape.transform);
+    return Math.abs(x - Math.round(x)) <= GRID_EPSILON
+      && Math.abs(y - Math.round(y)) <= GRID_EPSILON;
+  });
+}
+
+export function snapShapeToGrid(shape: EngravingShape): void {
+  if (shape.type === "rectangle" && (shape.width <= 0 || shape.height <= 0)) return;
+  if (shape.type === "ellipse" && (shape.rx <= 0 || shape.ry <= 0)) return;
+  const originalMatrix = shape.transform;
+  if (shape.type === "polygon") {
+    shape.points = shape.points.map((point) => snapWorldPoint(point, originalMatrix));
+    shape.holes = shape.holes.map((contour) => snapContourToWorld(contour, originalMatrix));
+    shape.transform = IDENTITY_MATRIX;
+    return;
+  }
+  if (shape.type === "path") {
+    shape.contour = snapContourToWorld(shape.contour, originalMatrix);
+    shape.holes = shape.holes.map((contour) => snapContourToWorld(contour, originalMatrix));
+    shape.transform = IDENTITY_MATRIX;
+    return;
+  }
+
+  const oldBounds = shape.type === "rectangle"
+    ? { left: shape.x, top: shape.y, right: shape.x + shape.width, bottom: shape.y + shape.height }
+    : { left: shape.cx - shape.rx, top: shape.cy - shape.ry, right: shape.cx + shape.rx, bottom: shape.cy + shape.ry };
+  const oldOrigin: Point = [oldBounds.left, oldBounds.top];
+  const oldRight: Point = [oldBounds.right, oldBounds.top];
+  const oldBottom: Point = [oldBounds.left, oldBounds.bottom];
+  const worldOrigin = snapWorldPoint(oldOrigin, originalMatrix);
+  const worldRight = distinctSnappedEdge(worldOrigin, applyMatrix(oldRight, originalMatrix), "x");
+  let worldBottom = distinctSnappedEdge(worldOrigin, applyMatrix(oldBottom, originalMatrix), "y");
+  if (Math.abs(edgeCross(worldOrigin, worldRight, worldBottom)) <= GRID_EPSILON) {
+    worldBottom = [worldOrigin[0], worldOrigin[1] + 1];
+  }
+  const snappedHoles = shape.holes.map((contour) => snapContourToWorld(contour, originalMatrix));
+
+  let left = Math.round(oldBounds.left);
+  let right = Math.round(oldBounds.right);
+  let top = Math.round(oldBounds.top);
+  let bottom = Math.round(oldBounds.bottom);
+  if (right <= left) right = left + 1;
+  if (bottom <= top) bottom = top + 1;
+  const width = right - left;
+  const height = bottom - top;
+  const a = (worldRight[0] - worldOrigin[0]) / width;
+  const b = (worldRight[1] - worldOrigin[1]) / width;
+  const c = (worldBottom[0] - worldOrigin[0]) / height;
+  const d = (worldBottom[1] - worldOrigin[1]) / height;
+  const matrix: Matrix2D = [
+    a,
+    b,
+    c,
+    d,
+    worldOrigin[0] - left * a - top * c,
+    worldOrigin[1] - left * b - top * d,
+  ];
+
+  if (shape.type === "rectangle") {
+    shape.x = left;
+    shape.y = top;
+    shape.width = width;
+    shape.height = height;
+  } else {
+    shape.cx = (left + right) / 2;
+    shape.cy = (top + bottom) / 2;
+    shape.rx = width / 2;
+    shape.ry = height / 2;
+  }
+  shape.transform = matrix;
+  const inverse = inverseMatrix(matrix);
+  shape.holes = snappedHoles.map((contour) => transformContour(contour, inverse));
+}
+
+function shapeGridPoints(shape: EngravingShape): Point[] {
+  const holes = shape.holes.flatMap(contourPoints);
+  if (shape.type === "rectangle") {
+    return [
+      [shape.x, shape.y],
+      [shape.x + shape.width, shape.y],
+      [shape.x + shape.width, shape.y + shape.height],
+      [shape.x, shape.y + shape.height],
+      ...holes,
+    ];
+  }
+  if (shape.type === "ellipse") {
+    const left = shape.cx - shape.rx;
+    const right = shape.cx + shape.rx;
+    const top = shape.cy - shape.ry;
+    const bottom = shape.cy + shape.ry;
+    return [[left, top], [right, top], [right, bottom], [left, bottom], ...holes];
+  }
+  if (shape.type === "polygon") return [...shape.points, ...holes];
+  return [...contourPoints(shape.contour), ...holes];
+}
+
+function contourPoints(contour: ClosedContour): Point[] {
+  return contour.nodes.flatMap((node) => [node.point, node.in, node.out]);
+}
+
+function snapWorldPoint(point: Point, matrix: Matrix2D): Point {
+  const [x, y] = applyMatrix(point, matrix);
+  return [Math.round(x), Math.round(y)];
+}
+
+function snapContourToWorld(contour: ClosedContour, matrix: Matrix2D): ClosedContour {
+  return {
+    nodes: contour.nodes.map((node) => ({
+      point: snapWorldPoint(node.point, matrix),
+      in: snapWorldPoint(node.in, matrix),
+      out: snapWorldPoint(node.out, matrix),
+    })),
+  };
+}
+
+function transformContour(contour: ClosedContour, matrix: Matrix2D): ClosedContour {
+  return {
+    nodes: contour.nodes.map((node) => ({
+      point: applyMatrix(node.point, matrix),
+      in: applyMatrix(node.in, matrix),
+      out: applyMatrix(node.out, matrix),
+    })),
+  };
+}
+
+function distinctSnappedEdge(origin: Point, endpoint: Point, fallbackAxis: "x" | "y"): Point {
+  const snapped: Point = [Math.round(endpoint[0]), Math.round(endpoint[1])];
+  if (snapped[0] !== origin[0] || snapped[1] !== origin[1]) return snapped;
+  const dx = endpoint[0] - origin[0];
+  const dy = endpoint[1] - origin[1];
+  if (Math.abs(dx) > Math.abs(dy)) return [origin[0] + (dx < 0 ? -1 : 1), origin[1]];
+  if (Math.abs(dy) > GRID_EPSILON) return [origin[0], origin[1] + (dy < 0 ? -1 : 1)];
+  return fallbackAxis === "x" ? [origin[0] + 1, origin[1]] : [origin[0], origin[1] + 1];
+}
+
+function edgeCross(origin: Point, right: Point, bottom: Point): number {
+  return (right[0] - origin[0]) * (bottom[1] - origin[1])
+    - (right[1] - origin[1]) * (bottom[0] - origin[0]);
+}
+
+function inverseMatrix(matrix: Matrix2D): Matrix2D {
+  const [a, b, c, d, e, f] = matrix;
+  const determinant = a * d - b * c;
+  if (Math.abs(determinant) <= GRID_EPSILON) return IDENTITY_MATRIX;
+  return [
+    d / determinant,
+    -b / determinant,
+    -c / determinant,
+    a / determinant,
+    (c * f - d * e) / determinant,
+    (b * e - a * f) / determinant,
+  ];
 }
 
 export function makeContour(points: Point[]): ClosedContour {

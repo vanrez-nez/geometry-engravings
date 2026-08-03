@@ -211,7 +211,7 @@ export class SvgEditor {
   }
 
   private pointerDown(event: PointerEvent): void {
-    const point = this.toDocumentPoint(event, !event.altKey);
+    const point = this.toDocumentPoint(event, true);
     const rawPoint = this.toDocumentPoint(event, false);
     if (event.button === 1 || event.button === 2 || (event.button === 0 && this.spacePressed)) {
       event.preventDefault();
@@ -316,13 +316,13 @@ export class SvgEditor {
     }
     this.drag = { kind: "node", start: point };
     this.drawCurrent = point;
-    this.drawHandleCurrent = rawPoint;
+    this.drawHandleCurrent = point;
     this.svg.setPointerCapture(event.pointerId);
   }
 
   private pointerMove(event: PointerEvent): void {
     if (!this.drag) return;
-    const point = this.toDocumentPoint(event, !event.altKey);
+    const point = this.toDocumentPoint(event, true);
     const rawPoint = this.toDocumentPoint(event, false);
     if (this.drag.kind === "pan" && this.drag.viewBox) {
       this.viewBox.x = this.drag.viewBox.x - (rawPoint[0] - this.drag.start[0]);
@@ -332,7 +332,7 @@ export class SvgEditor {
     }
     if (this.drag.kind === "draw" || this.drag.kind === "node") {
       this.drawCurrent = point;
-      this.drawHandleCurrent = rawPoint;
+      this.drawHandleCurrent = point;
       this.render();
       return;
     }
@@ -357,7 +357,7 @@ export class SvgEditor {
       if (this.drag.kind === "edit-node") {
         if (this.drag.nodeIndex === undefined) return;
         const localPoint = transformPoint(
-          this.drag.bezierHandle ? rawPoint : point,
+          point,
           invertMatrix(shape.transform),
         );
         if (shape.type === "polygon") {
@@ -379,7 +379,8 @@ export class SvgEditor {
         const centerY = (bounds.minY + bounds.maxY) / 2;
         if (this.drag.kind === "rotate") {
           const startAngle = Math.atan2(this.drag.start[1] - centerY, this.drag.start[0] - centerX);
-          const angle = Math.atan2(point[1] - centerY, point[0] - centerX) - startAngle;
+          const rawAngle = Math.atan2(point[1] - centerY, point[0] - centerX) - startAngle;
+          const angle = Math.round(rawAngle / (Math.PI / 2)) * (Math.PI / 2);
           shape.transform = multiplyMatrices(rotationMatrix(angle, centerX, centerY), original.transform);
         } else {
           const handle = this.drag.handle ?? "se";
@@ -401,7 +402,7 @@ export class SvgEditor {
 
   private pointerUp(event: PointerEvent): void {
     if (!this.drag) return;
-    const point = this.toDocumentPoint(event, !event.altKey);
+    const point = this.toDocumentPoint(event, true);
     if (this.drag.kind === "marquee") {
       const end = this.toDocumentPoint(event, false);
       const hits = shapesContainedByRectangle(
@@ -415,7 +416,7 @@ export class SvgEditor {
       this.createPrimitive(this.drawStart, point);
     } else if (this.drag.kind === "node") {
       const isBezier = this.tool === "path" || this.tool === "hole";
-      const handlePoint = isBezier ? this.toDocumentPoint(event, false) : point;
+      const handlePoint = point;
       const dx = handlePoint[0] - this.drag.start[0];
       const dy = handlePoint[1] - this.drag.start[1];
       const now = performance.now();
