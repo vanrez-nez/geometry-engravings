@@ -8,7 +8,7 @@ export function buildReliefMesh(document: EngravingDocumentV1): MeshPayload {
   const width = document.width * repeatX;
   const height = document.height * repeatY;
   const baseThresholds = resolveBaseThresholds(document);
-  const thresholds = repeatThresholds(
+  const repeatedThresholds = repeatThresholds(
     baseThresholds,
     document.width,
     document.height,
@@ -16,25 +16,42 @@ export function buildReliefMesh(document: EngravingDocumentV1): MeshPayload {
     repeatY,
   );
   const domain: MultiPolygon = [rectanglePolygon(0, 0, width, height)];
+  const tileDomain: MultiPolygon = [rectanglePolygon(0, 0, document.width, document.height)];
   const positions: number[] = [];
   const indices: number[] = [];
 
-  const firstThreshold = thresholds[0];
-  const surface = firstThreshold?.length
-    ? polygonClipping.difference(domain, firstThreshold)
-    : domain;
-  addHorizontal(surface, 0, true, positions, indices);
+  for (let tileY = 0; tileY < repeatY; tileY += 1) {
+    for (let tileX = 0; tileX < repeatX; tileX += 1) {
+      const offsetX = tileX * document.width;
+      const offsetY = tileY * document.height;
+      const firstThreshold = baseThresholds[0];
+      const surface = firstThreshold?.length
+        ? polygonClipping.difference(tileDomain, firstThreshold)
+        : tileDomain;
+      addHorizontal(translateMultiPolygon(surface, offsetX, offsetY), 0, true, positions, indices);
 
-  for (let level = 1; level < document.levels; level += 1) {
-    const threshold = thresholds[level - 1] ?? [];
-    const deeper = thresholds[level];
-    const band = deeper?.length
-      ? polygonClipping.difference(threshold, deeper)
-      : threshold;
-    const z = -(level / (document.levels - 1)) * engravingDepth;
-    addHorizontal(band, z, true, positions, indices);
-    const upperZ = -((level - 1) / (document.levels - 1)) * engravingDepth;
-    addThresholdWalls(threshold, upperZ, z, width, height, positions, indices);
+      for (let level = 1; level < document.levels; level += 1) {
+        const threshold = baseThresholds[level - 1] ?? [];
+        const deeper = baseThresholds[level];
+        const band = deeper?.length
+          ? polygonClipping.difference(threshold, deeper)
+          : threshold;
+        const z = -(level / (document.levels - 1)) * engravingDepth;
+        addHorizontal(translateMultiPolygon(band, offsetX, offsetY), z, true, positions, indices);
+        const upperZ = -((level - 1) / (document.levels - 1)) * engravingDepth;
+        addThresholdWalls(
+          threshold,
+          upperZ,
+          z,
+          document.width,
+          document.height,
+          positions,
+          indices,
+          offsetX,
+          offsetY,
+        );
+      }
+    }
   }
 
   addHorizontal(domain, -slabThickness, false, positions, indices);
@@ -44,7 +61,7 @@ export function buildReliefMesh(document: EngravingDocumentV1): MeshPayload {
     -slabThickness,
     engravingDepth,
     document.levels,
-    thresholds,
+    repeatedThresholds,
     positions,
     indices,
   );
@@ -64,6 +81,22 @@ function addHorizontal(
   positions: number[],
   indices: number[],
 ): void {
+  for (const triangle of triangulateMultiPolygon(multiPolygon)) {
+    const baseIndex = positions.length / 3;
+    const [first, second, third] = triangle;
+    if (!first || !second || !third) continue;
+    const winding = (second[0] - first[0]) * (third[1] - first[1])
+      - (second[1] - first[1]) * (third[0] - first[0]);
+    const ordered = (upward && winding < 0) || (!upward && winding > 0)
+      ? [first, third, second]
+      : [first, second, third];
+    for (const point of ordered) positions.push(point[0], point[1], z);
+    indices.push(baseIndex, baseIndex + 1, baseIndex + 2);
+  }
+}
+
+export function triangulateMultiPolygon(multiPolygon: MultiPolygon): Ring[] {
+  const result: Ring[] = [];
   for (const polygon of multiPolygon) {
     const rings = polygon.map(openRing).filter((ring) => ring.length >= 3);
     const outer = rings[0];
@@ -71,19 +104,20 @@ function addHorizontal(
     const holes = rings.slice(1);
     const contour = outer.map((point) => new THREE.Vector2(point[0], point[1]));
     const holeVectors = holes.map((ring) => ring.map((point) => new THREE.Vector2(point[0], point[1])));
-    const triangles = THREE.ShapeUtils.triangulateShape(contour, holeVectors);
+    const triangleIndices = THREE.ShapeUtils.triangulateShape(contour, holeVectors);
     const allPoints = [...outer, ...holes.flat()];
-    const baseIndex = positions.length / 3;
-    for (const point of allPoints) positions.push(point[0], point[1], z);
-    for (const triangle of triangles) {
+    for (const triangle of triangleIndices) {
       const a = triangle[0];
       const b = triangle[1];
       const c = triangle[2];
       if (a === undefined || b === undefined || c === undefined) continue;
-      if (upward) indices.push(baseIndex + a, baseIndex + b, baseIndex + c);
-      else indices.push(baseIndex + c, baseIndex + b, baseIndex + a);
+      const first = allPoints[a];
+      const second = allPoints[b];
+      const third = allPoints[c];
+      if (first && second && third) result.push([first, second, third]);
     }
   }
+  return result;
 }
 
 function addThresholdWalls(
@@ -94,9 +128,11 @@ function addThresholdWalls(
   height: number,
   positions: number[],
   indices: number[],
+  offsetX = 0,
+  offsetY = 0,
 ): void {
   for (const polygon of multiPolygon) {
-    for (const ring of polygon) addRingWalls(ring, upperZ, lowerZ, positions, indices, width, height);
+    for (const ring of polygon) addRingWalls(ring, upperZ, lowerZ, positions, indices, width, height, offsetX, offsetY);
   }
 }
 
@@ -108,6 +144,8 @@ function addRingWalls(
   indices: number[],
   domainWidth?: number,
   domainHeight?: number,
+  offsetX = 0,
+  offsetY = 0,
 ): void {
   const ring = openRing(closedRing);
   for (let index = 0; index < ring.length; index += 1) {
@@ -116,8 +154,22 @@ function addRingWalls(
     if (!current || !next) continue;
     if (domainWidth !== undefined && domainHeight !== undefined
       && liesOnBoundary(current, next, domainWidth, domainHeight)) continue;
-    addWallSegment(current, next, upperZ, lowerZ, positions, indices);
+    addWallSegment(
+      [current[0]! + offsetX, current[1]! + offsetY],
+      [next[0]! + offsetX, next[1]! + offsetY],
+      upperZ,
+      lowerZ,
+      positions,
+      indices,
+    );
   }
+}
+
+function translateMultiPolygon(multiPolygon: MultiPolygon, offsetX: number, offsetY: number): MultiPolygon {
+  return multiPolygon.map((polygon) => polygon.map((ring) => ring.map((point) => [
+    point[0]! + offsetX,
+    point[1]! + offsetY,
+  ])));
 }
 
 function addOuterWalls(

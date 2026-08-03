@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { EngravingDocumentV1, MeshPayload } from "../model/types";
+import { frontPreviewTransform } from "./orientation";
 
 interface WorkerResponse {
   revision: number;
@@ -11,7 +12,7 @@ interface WorkerResponse {
 export class EngravingPreview {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
-  private readonly camera = new THREE.PerspectiveCamera(42, 1, 0.01, 2000);
+  private readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 2000);
   private readonly controls: OrbitControls;
   private readonly floor: THREE.GridHelper;
   private readonly keyLight: THREE.DirectionalLight;
@@ -20,19 +21,26 @@ export class EngravingPreview {
     metalness: 0.04,
     roughness: 0.72,
     side: THREE.DoubleSide,
+    shadowSide: THREE.FrontSide,
+    vertexColors: true,
   });
+  private readonly wireframeMaterial = new THREE.LineBasicMaterial({ color: 0xc99a50 });
   private readonly worker = new Worker(
     new URL("../geometry/geometry.worker.ts", import.meta.url),
     { type: "module" },
   );
   private mesh: THREE.Mesh | null = null;
+  private wireframe: THREE.LineSegments | null = null;
+  private wireframeEnabled = false;
   private revision = 0;
   private latestAppliedRevision = 0;
   private updateTimer = 0;
   private geometrySignature = "";
   private documentId = "";
+  private engravingDepth = 1;
   private resizeObserver: ResizeObserver;
   private animationFrame = 0;
+  private fittedRadius = 1;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -42,11 +50,11 @@ export class EngravingPreview {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.scene.background = new THREE.Color(0x151719);
 
-    this.camera.up.set(0, 0, 1);
-    this.camera.position.set(17, -20, 17);
+    this.camera.up.set(0, 1, 0);
+    this.camera.position.set(0, 0, 17);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
     this.controls.target.set(0, 0, 0);
@@ -55,8 +63,8 @@ export class EngravingPreview {
     this.keyLight.position.set(-8, -10, 18);
     this.keyLight.castShadow = true;
     this.keyLight.shadow.mapSize.set(2048, 2048);
-    this.keyLight.shadow.bias = -0.0001;
-    this.keyLight.shadow.normalBias = 0.02;
+    this.keyLight.shadow.bias = 0.0005;
+    this.keyLight.shadow.normalBias = 0.05;
     this.keyLight.shadow.radius = 2;
     this.scene.add(this.keyLight);
     const fill = new THREE.DirectionalLight(0xbad7ff, 1.3);
@@ -78,10 +86,9 @@ export class EngravingPreview {
 
   setDocument(document: EngravingDocumentV1): void {
     this.documentId = document.id;
-    if (this.material.wireframe !== document.preview.wireframe) {
-      this.material.wireframe = document.preview.wireframe;
-      this.material.needsUpdate = true;
-    }
+    this.engravingDepth = Math.max(0.0001, document.preview.engravingDepth);
+    this.wireframeEnabled = document.preview.wireframe;
+    if (this.wireframe) this.wireframe.visible = this.wireframeEnabled;
     this.keyLight.position.set(
       document.preview.lightPosition.x,
       document.preview.lightPosition.y,
@@ -121,7 +128,9 @@ export class EngravingPreview {
     this.worker.terminate();
     this.resizeObserver.disconnect();
     this.mesh?.geometry.dispose();
+    this.wireframe?.geometry.dispose();
     this.material.dispose();
+    this.wireframeMaterial.dispose();
     this.renderer.dispose();
   }
 
@@ -137,6 +146,16 @@ export class EngravingPreview {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.BufferAttribute(response.payload.positions, 3));
     geometry.setIndex(new THREE.BufferAttribute(response.payload.indices, 1));
+    const position = geometry.getAttribute("position");
+    const colors = new Float32Array(position.count * 3);
+    for (let index = 0; index < position.count; index += 1) {
+      const normalizedDepth = THREE.MathUtils.clamp(-position.getZ(index) / this.engravingDepth, 0, 1);
+      const shade = 1 - normalizedDepth * 0.32;
+      colors[index * 3] = shade;
+      colors[index * 3 + 1] = shade;
+      colors[index * 3 + 2] = shade;
+    }
+    geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
     geometry.computeVertexNormals();
     geometry.computeBoundingSphere();
 
@@ -149,6 +168,15 @@ export class EngravingPreview {
       this.mesh.geometry.dispose();
       this.mesh.geometry = geometry;
     }
+    const wireframeGeometry = new THREE.EdgesGeometry(geometry, 30);
+    if (!this.wireframe) {
+      this.wireframe = new THREE.LineSegments(wireframeGeometry, this.wireframeMaterial);
+      this.mesh.add(this.wireframe);
+    } else {
+      this.wireframe.geometry.dispose();
+      this.wireframe.geometry = wireframeGeometry;
+    }
+    this.wireframe.visible = this.wireframeEnabled;
     if (this.mesh && this.mesh.userData.documentId !== this.documentId) {
       this.mesh.userData.hasFitCamera = false;
       this.mesh.userData.documentId = this.documentId;
@@ -158,15 +186,20 @@ export class EngravingPreview {
     );
     const center = boundingBox.getCenter(new THREE.Vector3());
     const radius = Math.max(1, boundingBox.getBoundingSphere(new THREE.Sphere()).radius);
-    this.mesh.position.set(-center.x, -center.y, -center.z);
+    // Match the editor from the front camera: X remains left-to-right while
+    // SVG's downward Y is mapped to Three's upward screen direction.
+    const transform = frontPreviewTransform(center);
+    this.mesh.scale.set(...transform.scale);
+    this.mesh.position.set(...transform.position);
     this.controls.target.set(0, 0, 0);
     this.fitShadowCamera(radius);
     if (!this.mesh.userData.hasFitCamera) {
-      const distance = radius / Math.sin(THREE.MathUtils.degToRad(this.camera.fov / 2)) * 1.1;
-      this.camera.position.set(distance * 0.68, -distance * 0.78, distance * 0.58);
+      const distance = radius * 4;
+      this.fittedRadius = radius * 1.1;
+      this.camera.position.set(0, 0, distance);
       this.camera.near = Math.max(0.01, distance / 200);
       this.camera.far = distance * 20;
-      this.camera.updateProjectionMatrix();
+      this.updateCameraFrustum();
       this.mesh.userData.hasFitCamera = true;
     }
     this.stats.textContent = `${response.payload.vertices.toLocaleString()} vertices · ${response.payload.triangles.toLocaleString()} triangles`;
@@ -191,7 +224,20 @@ export class EngravingPreview {
     const width = Math.max(1, this.canvas.clientWidth);
     const height = Math.max(1, this.canvas.clientHeight);
     this.renderer.setSize(width, height, false);
-    this.camera.aspect = width / height;
+    this.updateCameraFrustum(width, height);
+  }
+
+  private updateCameraFrustum(
+    width = Math.max(1, this.canvas.clientWidth),
+    height = Math.max(1, this.canvas.clientHeight),
+  ): void {
+    const aspect = width / height;
+    const halfHeight = aspect < 1 ? this.fittedRadius / aspect : this.fittedRadius;
+    const halfWidth = halfHeight * aspect;
+    this.camera.left = -halfWidth;
+    this.camera.right = halfWidth;
+    this.camera.top = halfHeight;
+    this.camera.bottom = -halfHeight;
     this.camera.updateProjectionMatrix();
   }
 
