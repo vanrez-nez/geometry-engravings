@@ -23,8 +23,15 @@ export class EngravingPreview {
     shadowSide: THREE.BackSide,
     flatShading: true,
     vertexColors: true,
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 1,
   });
-  private readonly wireframeMaterial = new THREE.LineBasicMaterial({ color: 0xc99a50 });
+  private readonly wireframeMaterial = new THREE.LineBasicMaterial({
+    color: 0xc99a50,
+    depthTest: true,
+    depthWrite: false,
+  });
   private readonly worker = new Worker(
     new URL("../geometry/geometry.worker.ts", import.meta.url),
     { type: "module" },
@@ -63,7 +70,7 @@ export class EngravingPreview {
     this.keyLight.position.set(-8, -10, 18);
     this.keyLight.castShadow = true;
     this.keyLight.shadow.mapSize.set(2048, 2048);
-    this.keyLight.shadow.bias = 0.0005;
+    this.keyLight.shadow.bias = -0.0002;
     this.keyLight.shadow.normalBias = 0.05;
     this.keyLight.shadow.radius = 2;
     this.scene.add(this.keyLight);
@@ -184,6 +191,7 @@ export class EngravingPreview {
     const wireframeGeometry = new THREE.WireframeGeometry(geometry);
     if (!this.wireframe) {
       this.wireframe = new THREE.LineSegments(wireframeGeometry, this.wireframeMaterial);
+      this.wireframe.renderOrder = 1;
       this.mesh.add(this.wireframe);
     } else {
       this.wireframe.geometry.dispose();
