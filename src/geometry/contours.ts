@@ -14,14 +14,19 @@ import type {
 
 const EMPTY: MultiPolygon = [];
 
+export function geometryEpsilon(width: number, height: number): number {
+  return Math.max(1, width, height) * 1e-9;
+}
+
 export function resolveBaseThresholds(
   document: EngravingDocumentV1,
   tolerance = document.preview.curveTolerance,
 ): MultiPolygon[] {
+  const epsilon = geometryEpsilon(document.width, document.height);
   const clipBox: MultiPolygon = [rectanglePolygon(0, 0, document.width, document.height)];
   const shapePolygons = document.shapes.map((shape) => ({
     level: shape.level,
-    polygon: wrapAndClipShape(shape, document, tolerance, clipBox),
+    polygon: wrapAndClipShape(shape, document, tolerance, clipBox, epsilon),
   }));
 
   const thresholds: MultiPolygon[] = [];
@@ -31,6 +36,7 @@ export function resolveBaseThresholds(
         shapePolygons
           .filter((entry) => entry.level >= level)
           .map((entry) => entry.polygon),
+        epsilon,
       ),
     );
   }
@@ -44,6 +50,7 @@ export function repeatThresholds(
   repeatX: number,
   repeatY: number,
 ): MultiPolygon[] {
+  const epsilon = geometryEpsilon(width * repeatX, height * repeatY);
   return thresholds.map((threshold) => {
     const copies: MultiPolygon[] = [];
     for (let y = 0; y < repeatY; y += 1) {
@@ -51,18 +58,20 @@ export function repeatThresholds(
         copies.push(translateMultiPolygon(threshold, x * width, y * height));
       }
     }
-    return unionMany(copies);
+    return unionMany(copies, epsilon);
   });
 }
 
 export function exactDepthBands(
   thresholds: MultiPolygon[],
 ): MultiPolygon[] {
+  const epsilon = epsilonForMultiPolygons(thresholds);
   return thresholds.map((threshold, index) => {
     const deeper = thresholds[index + 1];
-    return deeper?.length
+    const band = deeper?.length
       ? polygonClipping.difference(threshold, deeper)
       : threshold;
+    return normalizeMultiPolygon(band, epsilon);
   });
 }
 
@@ -86,6 +95,7 @@ export function shapeToPolygon(
   tolerance: number,
   offsetX = 0,
   offsetY = 0,
+  epsilon = 1e-9,
 ): Polygon {
   const transform: Matrix2D = [
     shape.transform[0],
@@ -95,11 +105,11 @@ export function shapeToPolygon(
     shape.transform[4] + offsetX,
     shape.transform[5] + offsetY,
   ];
-  const rings: Ring[] = [shapeOuterRing(shape, tolerance, transform)];
+  const rings: Ring[] = [shapeOuterRing(shape, tolerance, transform, epsilon)];
   for (const hole of shape.holes) {
-    rings.push(contourToRing(hole, tolerance, transform));
+    rings.push(contourToRing(hole, tolerance, transform, epsilon));
   }
-  return rings.filter((ring) => ring.length >= 4);
+  return normalizePolygon(rings, epsilon);
 }
 
 export function shapeBounds(
@@ -133,25 +143,30 @@ function wrapAndClipShape(
   document: EngravingDocumentV1,
   tolerance: number,
   clipBox: MultiPolygon,
+  epsilon: number,
 ): MultiPolygon {
   const xOffsets = document.wrapX ? [-document.width, 0, document.width] : [0];
   const yOffsets = document.wrapY ? [-document.height, 0, document.height] : [0];
   const pieces: MultiPolygon[] = [];
   for (const offsetY of yOffsets) {
     for (const offsetX of xOffsets) {
-      const polygon = shapeToPolygon(shape, tolerance, offsetX, offsetY);
+      const polygon = shapeToPolygon(shape, tolerance, offsetX, offsetY, epsilon);
       if (!polygon.length) continue;
-      const clipped = polygonClipping.intersection(polygon, clipBox);
+      const clipped = normalizeMultiPolygon(
+        polygonClipping.intersection(polygon, clipBox),
+        epsilon,
+      );
       if (clipped.length) pieces.push(clipped);
     }
   }
-  return unionMany(pieces);
+  return unionMany(pieces, epsilon);
 }
 
 function shapeOuterRing(
   shape: EngravingShape,
   tolerance: number,
   transform: Matrix2D,
+  epsilon: number,
 ): Ring {
   if (shape.type === "rectangle") {
     return closeRing([
@@ -159,7 +174,7 @@ function shapeOuterRing(
       applyMatrix([shape.x + shape.width, shape.y], transform),
       applyMatrix([shape.x + shape.width, shape.y + shape.height], transform),
       applyMatrix([shape.x, shape.y + shape.height], transform),
-    ]);
+    ], epsilon);
   }
   if (shape.type === "ellipse") {
     const radius = Math.max(shape.rx, shape.ry);
@@ -174,18 +189,19 @@ function shapeOuterRing(
         shape.cy + Math.sin(angle) * shape.ry,
       ], transform));
     }
-    return closeRing(points);
+    return closeRing(points, epsilon);
   }
   if (shape.type === "polygon") {
-    return closeRing(shape.points.map((point) => applyMatrix(point, transform)));
+    return closeRing(shape.points.map((point) => applyMatrix(point, transform)), epsilon);
   }
-  return contourToRing(shape.contour, tolerance, transform);
+  return contourToRing(shape.contour, tolerance, transform, epsilon);
 }
 
 function contourToRing(
   contour: ClosedContour,
   tolerance: number,
   transform: Matrix2D,
+  epsilon = 1e-9,
 ): Ring {
   if (contour.nodes.length < 2) return [];
   const points: Point[] = [];
@@ -203,7 +219,7 @@ function contourToRing(
     if (index > 0) segment.shift();
     points.push(...segment);
   }
-  return closeRing(points.map((point) => applyMatrix(point, transform)));
+  return closeRing(points.map((point) => applyMatrix(point, transform)), epsilon);
 }
 
 function flattenCubic(
@@ -242,7 +258,10 @@ function subdivideCubic(
   subdivideCubic(p0123, p123, p23, p3, tolerance, result, depth + 1);
 }
 
-function unionMany(multiPolygons: MultiPolygon[]): MultiPolygon {
+function unionMany(
+  multiPolygons: MultiPolygon[],
+  epsilon = epsilonForMultiPolygons(multiPolygons),
+): MultiPolygon {
   const nonEmpty = multiPolygons.filter((polygon) => polygon.length > 0);
   if (nonEmpty.length === 0) return EMPTY;
   let result = nonEmpty[0] ?? EMPTY;
@@ -250,7 +269,7 @@ function unionMany(multiPolygons: MultiPolygon[]): MultiPolygon {
     const batch = nonEmpty.slice(index, index + 24);
     result = polygonClipping.union(result, ...batch);
   }
-  return result;
+  return normalizeMultiPolygon(result, epsilon);
 }
 
 function translateMultiPolygon(
@@ -264,12 +283,16 @@ function translateMultiPolygon(
   ])));
 }
 
-function closeRing(points: Point[]): Ring {
+function closeRing(points: Point[], epsilon = 1e-9): Ring {
   const filtered: Ring = [];
   for (const point of points) {
+    const canonical: [number, number] = [
+      canonicalScalar(point[0], epsilon),
+      canonicalScalar(point[1], epsilon),
+    ];
     const previous = filtered.at(-1);
-    if (!previous || Math.hypot(previous[0] - point[0], previous[1] - point[1]) > 1e-8) {
-      filtered.push([point[0], point[1]]);
+    if (!previous || previous[0] !== canonical[0] || previous[1] !== canonical[1]) {
+      filtered.push(canonical);
     }
   }
   if (filtered.length >= 3) {
@@ -282,13 +305,140 @@ function closeRing(points: Point[]): Ring {
   return filtered;
 }
 
-function openRing(ring: Ring): Ring {
+export function openRing(ring: Ring): Ring {
   if (ring.length < 2) return ring;
   const first = ring[0];
   const last = ring.at(-1);
   return first && last && first[0] === last[0] && first[1] === last[1]
     ? ring.slice(0, -1)
     : ring;
+}
+
+export function normalizeMultiPolygon(
+  multiPolygon: MultiPolygon,
+  epsilon = epsilonForMultiPolygons([multiPolygon]),
+): MultiPolygon {
+  const normalized: MultiPolygon = [];
+  for (const polygon of multiPolygon) {
+    const rings = normalizePolygon(polygon, epsilon);
+    if (rings.length) normalized.push(rings);
+  }
+  return normalized;
+}
+
+export function multiPolygonArea(multiPolygon: MultiPolygon): number {
+  return multiPolygon.reduce((sum, polygon) => sum + polygon.reduce((area, ring, index) => {
+    const ringArea = Math.abs(signedRingArea(ring));
+    return area + (index === 0 ? ringArea : -ringArea);
+  }, 0), 0);
+}
+
+export function pointInMultiPolygon(point: Point, multiPolygon: MultiPolygon): boolean {
+  return multiPolygon.some((polygon) => {
+    const outer = polygon[0];
+    if (!outer || !pointInRing(point, outer)) return false;
+    return polygon.slice(1).every((hole) => !pointInRing(point, hole));
+  });
+}
+
+function normalizePolygon(polygon: Polygon, epsilon: number): Polygon {
+  const normalizeRing = (source: Ring): Ring | null => {
+    let ring = openRing(source).map((point): [number, number] => [
+      canonicalScalar(point[0], epsilon),
+      canonicalScalar(point[1], epsilon),
+    ]);
+    ring = removeDuplicatePoints(ring);
+    ring = removeCollinearPoints(ring, epsilon);
+    if (ring.length < 3) return null;
+    const closed = closeRing(ring, epsilon);
+    return Math.abs(signedRingArea(closed)) > epsilon * epsilon ? closed : null;
+  };
+
+  const outer = polygon[0] ? normalizeRing(polygon[0]) : null;
+  if (!outer) return [];
+  const result: Polygon = [outer];
+  for (const source of polygon.slice(1)) {
+    const hole = normalizeRing(source);
+    if (hole) result.push(hole);
+  }
+  return result;
+}
+
+function removeDuplicatePoints(ring: Ring): Ring {
+  return ring.filter((point, index) => {
+    const previous = ring[(index + ring.length - 1) % ring.length];
+    return !previous || previous[0] !== point[0] || previous[1] !== point[1];
+  });
+}
+
+function removeCollinearPoints(source: Ring, epsilon: number): Ring {
+  const ring = [...source];
+  let changed = true;
+  while (changed && ring.length >= 3) {
+    changed = false;
+    for (let index = 0; index < ring.length; index += 1) {
+      const previous = ring[(index + ring.length - 1) % ring.length];
+      const point = ring[index];
+      const next = ring[(index + 1) % ring.length];
+      if (!previous || !point || !next) continue;
+      const cross = (point[0] - previous[0]) * (next[1] - point[1])
+        - (point[1] - previous[1]) * (next[0] - point[0]);
+      const scale = Math.max(
+        1,
+        Math.hypot(point[0] - previous[0], point[1] - previous[1]),
+        Math.hypot(next[0] - point[0], next[1] - point[1]),
+      );
+      if (Math.abs(cross) <= epsilon * scale) {
+        ring.splice(index, 1);
+        changed = true;
+        break;
+      }
+    }
+  }
+  return ring;
+}
+
+function signedRingArea(ring: Ring): number {
+  const open = openRing(ring);
+  let area = 0;
+  for (let index = 0; index < open.length; index += 1) {
+    const current = open[index];
+    const next = open[(index + 1) % open.length];
+    if (current && next) area += current[0] * next[1] - next[0] * current[1];
+  }
+  return area / 2;
+}
+
+function pointInRing(point: Point, ring: Ring): boolean {
+  const open = openRing(ring);
+  let inside = false;
+  for (let index = 0, previousIndex = open.length - 1; index < open.length; previousIndex = index, index += 1) {
+    const current = open[index];
+    const previous = open[previousIndex];
+    if (!current || !previous) continue;
+    const crosses = current[1] > point[1] !== previous[1] > point[1]
+      && point[0] < ((previous[0] - current[0]) * (point[1] - current[1]))
+        / (previous[1] - current[1]) + current[0];
+    if (crosses) inside = !inside;
+  }
+  return inside;
+}
+
+function canonicalScalar(value: number, epsilon: number): number {
+  const canonical = Math.round(value / epsilon) * epsilon;
+  return Object.is(canonical, -0) || Math.abs(canonical) < epsilon / 2 ? 0 : canonical;
+}
+
+function epsilonForMultiPolygons(multiPolygons: MultiPolygon[]): number {
+  let maximum = 1;
+  for (const multiPolygon of multiPolygons) {
+    for (const polygon of multiPolygon) {
+      for (const ring of polygon) {
+        for (const point of ring) maximum = Math.max(maximum, Math.abs(point[0]), Math.abs(point[1]));
+      }
+    }
+  }
+  return maximum * 1e-9;
 }
 
 function pointLineDistance(point: Point, start: Point, end: Point): number {
@@ -307,4 +457,3 @@ function midpoint(a: Point, b: Point): Point {
 function format(value: number): string {
   return Number(value.toFixed(4)).toString();
 }
-

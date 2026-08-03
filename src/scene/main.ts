@@ -1,7 +1,6 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { EngravingDocumentV1, MeshPayload } from "../model/types";
-import { frontPreviewTransform } from "./orientation";
 
 interface WorkerResponse {
   revision: number;
@@ -20,8 +19,9 @@ export class EngravingPreview {
     color: 0xb9925c,
     metalness: 0.04,
     roughness: 0.72,
-    side: THREE.DoubleSide,
-    shadowSide: THREE.FrontSide,
+    side: THREE.FrontSide,
+    shadowSide: THREE.BackSide,
+    flatShading: true,
     vertexColors: true,
   });
   private readonly wireframeMaterial = new THREE.LineBasicMaterial({ color: 0xc99a50 });
@@ -161,6 +161,14 @@ export class EngravingPreview {
       colors[index * 3 + 2] = shade;
     }
     geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    geometry.scale(1, -1, 1);
+    reverseTriangleWinding(geometry);
+    geometry.computeBoundingBox();
+    const uncenteredBounds = geometry.boundingBox;
+    if (uncenteredBounds) {
+      const uncenteredCenter = uncenteredBounds.getCenter(new THREE.Vector3());
+      geometry.translate(-uncenteredCenter.x, -uncenteredCenter.y, -uncenteredCenter.z);
+    }
     geometry.computeVertexNormals();
     geometry.computeBoundingSphere();
 
@@ -173,7 +181,7 @@ export class EngravingPreview {
       this.mesh.geometry.dispose();
       this.mesh.geometry = geometry;
     }
-    const wireframeGeometry = new THREE.EdgesGeometry(geometry, 30);
+    const wireframeGeometry = new THREE.WireframeGeometry(geometry);
     if (!this.wireframe) {
       this.wireframe = new THREE.LineSegments(wireframeGeometry, this.wireframeMaterial);
       this.mesh.add(this.wireframe);
@@ -192,11 +200,8 @@ export class EngravingPreview {
     const center = boundingBox.getCenter(new THREE.Vector3());
     const radius = Math.max(1, boundingBox.getBoundingSphere(new THREE.Sphere()).radius);
     this.fittedRadius = radius;
-    // Match the editor from the front camera: X remains left-to-right while
-    // SVG's downward Y is mapped to Three's upward screen direction.
-    const transform = frontPreviewTransform(center);
-    this.mesh.scale.set(...transform.scale);
-    this.mesh.position.set(...transform.position);
+    this.mesh.scale.set(1, 1, 1);
+    this.mesh.position.set(-center.x, -center.y, -center.z);
     this.controls.target.set(0, 0, 0);
     this.fitShadowCamera(radius);
     if (!this.mesh.userData.hasFitCamera) {
@@ -250,4 +255,15 @@ export class EngravingPreview {
     this.renderer.render(this.scene, this.camera);
     this.animationFrame = requestAnimationFrame(this.animate);
   };
+}
+
+function reverseTriangleWinding(geometry: THREE.BufferGeometry): void {
+  const index = geometry.getIndex();
+  if (!index) return;
+  for (let offset = 0; offset < index.count; offset += 3) {
+    const second = index.getX(offset + 1);
+    index.setX(offset + 1, index.getX(offset + 2));
+    index.setX(offset + 2, second);
+  }
+  index.needsUpdate = true;
 }
