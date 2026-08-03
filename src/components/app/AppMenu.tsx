@@ -42,7 +42,7 @@ export function AppMenu({ onOpenDocuments }: { onOpenDocuments: () => void }) {
       register("Enter", () => useWorkspaceStore.getState().emitEditorCommand("finish"), "Finish Path"),
       register("Escape", () => useWorkspaceStore.getState().emitEditorCommand("cancel"), "Cancel"),
     ];
-    const tools = { v: "select", r: "rectangle", o: "ellipse", p: "polygon", b: "path", h: "hole" } as const;
+    const tools = { v: "select", n: "pencil", r: "rectangle", o: "ellipse", p: "polygon", b: "path", h: "hole" } as const;
     for (const [key, tool] of Object.entries(tools)) handles.push(register(key, () => useWorkspaceStore.getState().setActiveTool(tool), `${tool} tool`));
     return () => handles.forEach((handle) => handle.unregister());
   }, [onOpenDocuments]);

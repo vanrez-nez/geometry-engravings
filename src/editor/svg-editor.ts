@@ -11,6 +11,7 @@ import {
 import { shapeBounds } from "../geometry/contours";
 import { isRepeatedTargetClick, shouldCloseContour } from "./close-gesture";
 import { moveBezierAnchor, moveBezierHandle } from "./bezier-controls";
+import { applyPencilStroke, pencilLineCells, type PencilCell, type PencilMode } from "./pencil";
 import { selectionRectangle, shapesContainedByRectangle } from "./selection";
 import type {
   BezierNode,
@@ -23,13 +24,18 @@ import type {
 } from "../model/types";
 
 interface DragState {
-  kind: "move" | "resize" | "rotate" | "draw" | "pan" | "node" | "edit-node" | "marquee";
+  kind: "move" | "resize" | "rotate" | "draw" | "pan" | "node" | "edit-node" | "marquee" | "pencil";
   start: Point;
   before?: EngravingDocumentV1;
   selectionBefore?: string[];
   handle?: string;
   nodeIndex?: number;
   bezierHandle?: "in" | "out";
+  pencilCells?: Map<string, PencilCell>;
+  pencilGestureId?: string;
+  pencilLastCell?: PencilCell;
+  pencilMode?: PencilMode;
+  pencilSelectedIds?: string[];
   viewBox?: ViewBox;
 }
 
@@ -52,7 +58,6 @@ export interface SvgEditorStore {
 export class SvgEditor {
   private document: EngravingDocumentV1;
   private tool: EditorTool = "select";
-  private activeLevel = 1;
   private selectedIds: string[] = [];
   private drag: DragState | null = null;
   private drawingNodes: BezierNode[] = [];
@@ -111,7 +116,6 @@ export class SvgEditor {
         this.editingPathId = null;
       }
       this.render();
-      this.onSelectionChange(this.selectedShapes());
     });
   }
 
@@ -121,21 +125,20 @@ export class SvgEditor {
   }
 
   setTool(tool: EditorTool): void {
+    if (this.drag?.kind === "pencil") this.cancelGesture();
+    else this.cancelDrawing();
     this.tool = tool;
     this.editingPathId = null;
-    this.cancelDrawing();
     this.svg.dataset.tool = tool;
     this.status.textContent = tool === "select"
       ? "Select and drag shapes. Double-click polygons or Bézier shapes to edit their paths."
+      : tool === "pencil"
+        ? "Pencil: left-drag to engrave units; right-drag to erase at the active depth."
       : tool === "hole"
         ? "Draw a closed hole inside the selected shape. Double-click or press Enter to finish."
         : tool === "polygon" || tool === "path"
           ? "Click points; drag Bézier anchors for curves. Click the first point, double-click, or press Enter to close."
           : `Drag to create a ${tool}.`;
-  }
-
-  setActiveLevel(level: number): void {
-    this.activeLevel = Math.max(1, Math.min(this.document.levels - 1, level));
   }
 
   setSelectedLevel(level: number): void {
@@ -153,7 +156,9 @@ export class SvgEditor {
   }
 
   cancelCurrentAction(): void {
-    if (this.editingPathId) {
+    if (this.drag) {
+      this.cancelGesture();
+    } else if (this.editingPathId) {
       this.editingPathId = null;
       this.status.textContent = "Select and drag shapes. Double-click polygons or Bézier shapes to edit their paths.";
       this.render();
@@ -213,9 +218,27 @@ export class SvgEditor {
   private pointerDown(event: PointerEvent): void {
     const point = this.toDocumentPoint(event, true);
     const rawPoint = this.toDocumentPoint(event, false);
-    if (event.button === 1 || event.button === 2 || (event.button === 0 && this.spacePressed)) {
+    if (event.button === 1 || (event.button === 2 && this.tool !== "pencil") || (event.button === 0 && this.spacePressed)) {
       event.preventDefault();
       this.drag = { kind: "pan", start: rawPoint, viewBox: { ...this.viewBox } };
+      this.svg.setPointerCapture(event.pointerId);
+      return;
+    }
+    if (this.tool === "pencil" && (event.button === 0 || event.button === 2)) {
+      event.preventDefault();
+      const cell = this.toPencilCell(rawPoint);
+      const cells = new Map<string, PencilCell>([[pencilCellKey(cell), cell]]);
+      this.drag = {
+        kind: "pencil",
+        start: rawPoint,
+        before: cloneDocument(this.document),
+        pencilCells: cells,
+        pencilGestureId: createId(),
+        pencilLastCell: cell,
+        pencilMode: event.button === 2 ? "erase" : "paint",
+        pencilSelectedIds: [],
+      };
+      this.previewPencilStroke();
       this.svg.setPointerCapture(event.pointerId);
       return;
     }
@@ -330,6 +353,19 @@ export class SvgEditor {
       this.render();
       return;
     }
+    if (this.drag.kind === "pencil" && this.drag.pencilCells && this.drag.pencilLastCell) {
+      const cell = this.toPencilCell(rawPoint);
+      let changed = false;
+      for (const traversed of pencilLineCells(this.drag.pencilLastCell, cell)) {
+        const key = pencilCellKey(traversed);
+        if (this.drag.pencilCells.has(key)) continue;
+        this.drag.pencilCells.set(key, traversed);
+        changed = true;
+      }
+      this.drag.pencilLastCell = cell;
+      if (changed) this.previewPencilStroke();
+      return;
+    }
     if (this.drag.kind === "draw" || this.drag.kind === "node") {
       this.drawCurrent = point;
       this.drawHandleCurrent = point;
@@ -403,7 +439,14 @@ export class SvgEditor {
   private pointerUp(event: PointerEvent): void {
     if (!this.drag) return;
     const point = this.toDocumentPoint(event, true);
-    if (this.drag.kind === "marquee") {
+    if (this.drag.kind === "pencil") {
+      const selectedIds = this.drag.pencilSelectedIds ?? [];
+      this.setSelection(selectedIds);
+      this.store.commitGesture(this.drag.before ?? this.document);
+      this.status.textContent = this.drag.pencilMode === "erase"
+        ? selectedIds.length > 0 ? `Erased units; traced ${selectedIds.length} surviving rectangles.` : "Erased units."
+        : `Engraved units; traced ${selectedIds.length} rectangles.`;
+    } else if (this.drag.kind === "marquee") {
       const end = this.toDocumentPoint(event, false);
       const hits = shapesContainedByRectangle(
         this.document.shapes,
@@ -455,7 +498,7 @@ export class SvgEditor {
     if (width < 0.05 || height < 0.05) return;
     const common = {
       id: createId(),
-      level: this.activeLevel,
+      level: this.document.activeLevel,
       transform: IDENTITY_MATRIX,
       holes: [] as ClosedContour[],
     };
@@ -490,7 +533,7 @@ export class SvgEditor {
     } else {
       const common = {
         id: createId(),
-        level: this.activeLevel,
+        level: this.document.activeLevel,
         transform: IDENTITY_MATRIX,
         holes: [] as ClosedContour[],
       };
@@ -529,6 +572,25 @@ export class SvgEditor {
     if (this.drag?.before) this.store.cancelGesture(this.drag.before);
     this.cancelDrawing();
     if (selectionBefore) this.setSelection(selectionBefore);
+  }
+
+  private previewPencilStroke(): void {
+    if (this.drag?.kind !== "pencil" || !this.drag.before || !this.drag.pencilCells
+      || !this.drag.pencilMode || !this.drag.pencilGestureId) return;
+    const draft = cloneDocument(this.drag.before);
+    const gestureId = this.drag.pencilGestureId;
+    const result = applyPencilStroke(
+      draft,
+      this.drag.pencilCells.values(),
+      this.drag.pencilMode,
+      (rectangle) => `${gestureId}:${rectangle.x},${rectangle.y},${rectangle.width},${rectangle.height}`,
+    );
+    this.drag.pencilSelectedIds = result.selectedIds;
+    this.store.preview(draft);
+  }
+
+  private toPencilCell(point: Point): PencilCell {
+    return { x: Math.floor(point[0]), y: Math.floor(point[1]) };
   }
 
   private zoom(event: WheelEvent): void {
@@ -817,6 +879,10 @@ function transformPoint(point: Point, matrix: Matrix2D): Point {
     matrix[0] * point[0] + matrix[2] * point[1] + matrix[4],
     matrix[1] * point[0] + matrix[3] * point[1] + matrix[5],
   ];
+}
+
+function pencilCellKey(cell: PencilCell): string {
+  return `${cell.x},${cell.y}`;
 }
 
 function pointDistance(a: Point, b: Point): number {

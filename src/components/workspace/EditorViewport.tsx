@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
-import { Circle, CircleDotDashed, MousePointer2, PenTool, Pentagon, Scan, Square } from "lucide-react";
+import { Circle, CircleDotDashed, MousePointer2, Pencil, PenTool, Pentagon, Scan, Square } from "lucide-react";
 import { Button } from "@/components/ui/primitives/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/primitives/tooltip";
 import { SvgEditor, type SvgEditorStore } from "@/editor/svg-editor";
@@ -15,6 +15,7 @@ import { FloatingActionPanel } from "./FloatingActionPanel";
 const GESTURE_SCOPE = "svg-gesture";
 const tools: Array<{ id: EditorTool; label: string; icon: typeof MousePointer2 }> = [
   { id: "select", label: "Select (V)", icon: MousePointer2 },
+  { id: "pencil", label: "Pencil (N)", icon: Pencil },
   { id: "rectangle", label: "Rectangle (R)", icon: Square },
   { id: "ellipse", label: "Ellipse (O)", icon: Circle },
   { id: "polygon", label: "Polygon (P)", icon: Pentagon },

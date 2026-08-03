@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { activeEngraving, createEngravingDocument, IDENTITY_MATRIX } from "@/model/document";
+import { activeEngraving, cloneDocument, createEngravingDocument, IDENTITY_MATRIX } from "@/model/document";
+import { applyPencilStroke } from "@/editor/pencil";
 import type { EngravingShape } from "@/model/types";
 import { useWorkspaceStore } from "./app";
 
@@ -42,6 +43,32 @@ describe("workspace store", () => {
     expect(useWorkspaceStore.getState().historyPast).toHaveLength(1);
     useWorkspaceStore.getState().undoHistory();
     expect(activeEngraving(useWorkspaceStore.getState().document).width).toBe(16);
+  });
+
+  it("records a multi-preview pencil stroke as one undoable operation", () => {
+    const store = useWorkspaceStore.getState();
+    const before = cloneDocument(activeEngraving(store.document));
+    store.beginHistoryTransaction("pencil");
+    for (const cells of [[{ x: 1, y: 1 }], [{ x: 1, y: 1 }, { x: 2, y: 1 }]]) {
+      const draft = cloneDocument(before);
+      applyPencilStroke(draft, cells, "paint", (rectangle) => `pencil:${rectangle.x},${rectangle.y},${rectangle.width},${rectangle.height}`);
+      useWorkspaceStore.getState().replaceActiveEngraving(draft, "skip");
+    }
+    useWorkspaceStore.getState().setSelectedShapeIds(["pencil:1,1,2,1"]);
+    useWorkspaceStore.getState().commitHistoryTransaction("pencil");
+
+    expect(useWorkspaceStore.getState().historyPast).toHaveLength(1);
+    expect(activeEngraving(useWorkspaceStore.getState().document).shapes).toEqual([
+      rectangleAt("pencil:1,1,2,1", 1, 1, 2, 1),
+    ]);
+    useWorkspaceStore.getState().undoHistory();
+    expect(activeEngraving(useWorkspaceStore.getState().document).shapes).toEqual([]);
+    expect(useWorkspaceStore.getState().selectedShapeIds).toEqual([]);
+    useWorkspaceStore.getState().redoHistory();
+    expect(activeEngraving(useWorkspaceStore.getState().document).shapes).toEqual([
+      rectangleAt("pencil:1,1,2,1", 1, 1, 2, 1),
+    ]);
+    expect(useWorkspaceStore.getState().selectedShapeIds).toEqual(["pencil:1,1,2,1"]);
   });
 
   it("caps history at fifty operations", () => {
@@ -97,4 +124,8 @@ describe("workspace store", () => {
 
 function rectangle(id: string, level: number): EngravingShape {
   return { id, type: "rectangle", level, transform: IDENTITY_MATRIX, holes: [], x: 0, y: 0, width: 2, height: 2 };
+}
+
+function rectangleAt(id: string, x: number, y: number, width: number, height: number): EngravingShape {
+  return { id, type: "rectangle", level: 1, transform: IDENTITY_MATRIX, holes: [], x, y, width, height };
 }

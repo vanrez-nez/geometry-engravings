@@ -99,6 +99,7 @@ export interface EngravingDocumentV3 {
 
 export type EditorTool =
   | "select"
+  | "pencil"
   | "rectangle"
   | "ellipse"
   | "polygon"
