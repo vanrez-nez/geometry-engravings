@@ -8,6 +8,22 @@ interface WorkerResponse {
   error?: string;
 }
 
+export interface PreviewStatus {
+  appliedRevision: number;
+  error?: string;
+  revision: number;
+  state: "resolving" | "ready" | "error";
+  triangles: number;
+  vertices: number;
+}
+
+interface ReadyWaiter {
+  reject: (error: Error) => void;
+  resolve: () => void;
+  revision: number;
+  timer: ReturnType<typeof window.setTimeout>;
+}
+
 export class EngravingPreview {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
@@ -48,6 +64,14 @@ export class EngravingPreview {
   private resizeObserver: ResizeObserver;
   private animationFrame = 0;
   private fittedRadius = 1;
+  private previewStatus: PreviewStatus = {
+    appliedRevision: 0,
+    revision: 0,
+    state: "resolving",
+    triangles: 0,
+    vertices: 0,
+  };
+  private readonly readyWaiters = new Set<ReadyWaiter>();
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -123,6 +147,13 @@ export class EngravingPreview {
 
     window.clearTimeout(this.updateTimer);
     const revision = ++this.revision;
+    this.previewStatus = {
+      appliedRevision: this.latestAppliedRevision,
+      revision,
+      state: "resolving",
+      triangles: this.previewStatus.triangles,
+      vertices: this.previewStatus.vertices,
+    };
     this.stats.textContent = "Resolving contours…";
     this.floor.position.z = -document.preview.slabThickness - 0.01;
     this.updateTimer = window.setTimeout(() => {
@@ -140,18 +171,83 @@ export class EngravingPreview {
     this.material.dispose();
     this.wireframeMaterial.dispose();
     this.renderer.dispose();
+    for (const waiter of this.readyWaiters) {
+      window.clearTimeout(waiter.timer);
+      waiter.reject(new Error("Preview was disposed before geometry became ready."));
+    }
+    this.readyWaiters.clear();
   }
 
   resetCamera(): void {
     this.fitCamera(this.fittedRadius);
   }
 
+  getStatus(): PreviewStatus {
+    return { ...this.previewStatus };
+  }
+
+  whenReady(timeoutMs = 15_000): Promise<void> {
+    const revision = this.revision;
+    if (this.latestAppliedRevision >= revision) {
+      if (this.previewStatus.state === "ready") return Promise.resolve();
+      if (this.previewStatus.state === "error") {
+        return Promise.reject(new Error(this.previewStatus.error ?? "Geometry generation failed."));
+      }
+    }
+    return new Promise((resolve, reject) => {
+      const waiter: ReadyWaiter = {
+        reject,
+        resolve,
+        revision,
+        timer: window.setTimeout(() => {
+          this.readyWaiters.delete(waiter);
+          reject(new Error(`Timed out after ${timeoutMs}ms waiting for preview geometry.`));
+        }, timeoutMs),
+      };
+      this.readyWaiters.add(waiter);
+    });
+  }
+
+  async captureFitted(size: number, view: "perspective" | "front" = "perspective"): Promise<HTMLCanvasElement> {
+    await this.whenReady();
+    const camera = new THREE.PerspectiveCamera(this.camera.fov, 1, this.camera.near, this.camera.far);
+    camera.up.copy(this.camera.up);
+    camera.zoom = 1;
+    const halfFov = THREE.MathUtils.degToRad(camera.fov / 2);
+    const distance = Math.max(this.fittedRadius * 4, (this.fittedRadius * 1.15) / Math.sin(halfFov));
+    if (view === "front") camera.position.set(0, 0, distance);
+    else camera.position.set(distance * 0.48, -distance * 0.58, distance * 0.92);
+    camera.near = Math.max(0.01, distance / 200);
+    camera.far = distance * 20;
+    camera.lookAt(0, 0, 0);
+    camera.updateProjectionMatrix();
+    return this.captureWithCamera(camera, size);
+  }
+
+  async captureViewport(size: number): Promise<HTMLCanvasElement> {
+    await this.whenReady();
+    const camera = this.camera.clone();
+    camera.aspect = 1;
+    camera.updateProjectionMatrix();
+    return this.captureWithCamera(camera, size);
+  }
+
   private workerMessage(response: WorkerResponse): void {
     if (response.revision < this.revision || response.revision < this.latestAppliedRevision) return;
     this.latestAppliedRevision = response.revision;
     if (response.error || !response.payload) {
-      this.stats.textContent = response.error ?? "Geometry generation failed.";
+      const error = response.error ?? "Geometry generation failed.";
+      this.stats.textContent = error;
       this.stats.classList.add("error");
+      this.previewStatus = {
+        appliedRevision: response.revision,
+        error,
+        revision: this.revision,
+        state: "error",
+        triangles: 0,
+        vertices: 0,
+      };
+      this.resolveReadyWaiters(response.revision, new Error(error));
       return;
     }
     this.stats.classList.remove("error");
@@ -217,6 +313,55 @@ export class EngravingPreview {
       this.mesh.userData.hasFitCamera = true;
     }
     this.stats.textContent = `${response.payload.vertices.toLocaleString()} vertices · ${response.payload.triangles.toLocaleString()} triangles`;
+    this.previewStatus = {
+      appliedRevision: response.revision,
+      revision: this.revision,
+      state: "ready",
+      triangles: response.payload.triangles,
+      vertices: response.payload.vertices,
+    };
+    this.resolveReadyWaiters(response.revision);
+  }
+
+  private captureWithCamera(camera: THREE.PerspectiveCamera, requestedSize: number): HTMLCanvasElement {
+    if (!this.mesh) throw new Error("Preview mesh is not available.");
+    const size = Math.max(64, Math.min(2048, Math.round(requestedSize)));
+    const target = new THREE.WebGLRenderTarget(size, size, {
+      depthBuffer: true,
+      samples: 4,
+    });
+    target.texture.colorSpace = THREE.SRGBColorSpace;
+    const previousTarget = this.renderer.getRenderTarget();
+    const pixels = new Uint8Array(size * size * 4);
+    try {
+      this.renderer.setRenderTarget(target);
+      this.renderer.render(this.scene, camera);
+      this.renderer.readRenderTargetPixels(target, 0, 0, size, size, pixels);
+    } finally {
+      this.renderer.setRenderTarget(previousTarget);
+      target.dispose();
+    }
+    const flipped = new Uint8ClampedArray(pixels.length);
+    const rowSize = size * 4;
+    for (let y = 0; y < size; y += 1) {
+      const sourceOffset = (size - y - 1) * rowSize;
+      flipped.set(pixels.subarray(sourceOffset, sourceOffset + rowSize), y * rowSize);
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    canvas.getContext("2d")?.putImageData(new ImageData(flipped, size, size), 0, 0);
+    return canvas;
+  }
+
+  private resolveReadyWaiters(revision: number, error?: Error): void {
+    for (const waiter of this.readyWaiters) {
+      if (waiter.revision > revision) continue;
+      window.clearTimeout(waiter.timer);
+      this.readyWaiters.delete(waiter);
+      if (error) waiter.reject(error);
+      else waiter.resolve();
+    }
   }
 
   private fitShadowCamera(radius: number): void {

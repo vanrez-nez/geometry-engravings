@@ -44,6 +44,7 @@ interface WorkspaceStore {
   redoHistory: () => void;
   renameEngraving: (id: string, name: string) => void;
   reorderEngraving: (sourceId: string, targetId: string, edge: "top" | "bottom" | null) => void;
+  replaceWorkspaceDocument: (document: EngravingDocumentV3, history?: HistoryMode) => void;
   replaceActiveEngraving: (engraving: EngravingDocumentV1, history?: HistoryMode) => void;
   selectEngraving: (id: string) => void;
   setActiveTool: (tool: EditorTool) => void;
@@ -54,6 +55,7 @@ interface WorkspaceStore {
   setSelectedShapeIds: (ids: string[]) => void;
   undoHistory: () => void;
   updateActiveEngraving: (mutator: (draft: EngravingDocumentV1) => void, history?: HistoryMode) => void;
+  updateDocument: (mutator: (draft: EngravingDocumentV3) => void, history?: HistoryMode) => void;
 }
 
 const MAX_HISTORY = 50;
@@ -191,6 +193,11 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
     document.engravings.splice(adjustedTarget + (edge === "bottom" ? 1 : 0), 0, source);
     return documentPatch(state, document, "checkpoint");
   }),
+  replaceWorkspaceDocument: (nextDocument, history = "checkpoint") => set((state) => ({
+    ...documentPatch(state, cloneEngravingDocument(nextDocument), history),
+    activeTool: "select",
+    selectedShapeIds: [],
+  })),
   replaceActiveEngraving: (engraving, history = "skip") => set((state) => {
     const document = cloneEngravingDocument(state.document);
     const index = document.engravings.findIndex((candidate) => candidate.id === document.activeEngravingId);
@@ -217,6 +224,11 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
   updateActiveEngraving: (mutator, history = "checkpoint") => set((state) => {
     const document = cloneEngravingDocument(state.document);
     mutator(activeEngraving(document));
+    return documentPatch(state, document, history);
+  }),
+  updateDocument: (mutator, history = "checkpoint") => set((state) => {
+    const document = cloneEngravingDocument(state.document);
+    mutator(document);
     return documentPatch(state, document, history);
   }),
 }));

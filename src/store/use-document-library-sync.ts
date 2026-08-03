@@ -14,7 +14,13 @@ export function useDocumentLibrarySync(): void {
       if (state.document === previous.document) return;
       clearTimeout(timer);
       timer = setTimeout(() => {
-        useDocumentLibraryStore.getState().saveActive(useWorkspaceStore.getState().document);
+        const document = useWorkspaceStore.getState().document;
+        const library = useDocumentLibraryStore.getState();
+        const active = library.activeId ? library.documents[library.activeId] : undefined;
+        if (active && active.title !== document.metadata.title) {
+          library.renameDocument(active.id, document.metadata.title);
+        }
+        useDocumentLibraryStore.getState().saveActive(document);
       }, AUTOSAVE_DEBOUNCE_MS);
     });
     return () => {

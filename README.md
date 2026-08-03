@@ -24,7 +24,47 @@ The 3D preview unions contours at each depth threshold before triangulation. Its
 npm test
 npm run build
 npm run dev:proxy
+npm run mcp:server
 ```
+
+## MCP Server
+
+The development app includes a local MCP bridge modeled after Material Designer. The MCP process speaks
+stdio to the client and hosts a localhost WebSocket; the open editor tab connects outbound and applies every
+tool call through the live Zustand store, so document edits immediately update the SVG editor and relief
+preview.
+
+Start the development app and leave its tab open:
+
+```sh
+npm run dev:proxy
+```
+
+The repository registers the server for Codex in `.codex/config.toml`:
+
+```toml
+[mcp_servers.geometry-engravings]
+command = "node"
+args = ["./scripts/geometry-engravings-mcp-server.mjs"]
+
+[mcp_servers.geometry-engravings.env]
+GE_MCP_WS_PORT = "51788"
+```
+
+Codex discovers this declaration when the repository is opened as a trusted project. Restart the Codex app,
+CLI session, or IDE extension after first adding the project so it registers the server; no user-level or
+absolute-path copy is required. In Codex, use `/mcp` to verify the connection; from a shell, use
+`codex mcp list`.
+
+The newest connected editor tab receives calls. Tools cover full document inspection/loading, engraving and
+shape editing, live selection feedback, undo/redo, reversible safety snapshots, saved library versions,
+resolved SVG/PNG output, deterministic 3D renders, and current-viewport capture. Every valid document
+mutation is snapshotted before it is applied; saved library entries can be listed, created, overwritten, and
+opened, but not deleted through MCP.
+
+The WebSocket defaults to `127.0.0.1:51788`. To override it, set `GE_MCP_WS_PORT` for the MCP process and
+the same value as `VITE_GE_MCP_WS_PORT` for Vite. `GE_MCP_CALL_TIMEOUT_MS` changes the default 20-second
+page-call timeout.
 
 ## Local Dev Proxy
 

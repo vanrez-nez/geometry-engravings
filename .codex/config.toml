@@ -1,0 +1,6 @@
+[mcp_servers.geometry-engravings]
+command = "node"
+args = ["./scripts/geometry-engravings-mcp-server.mjs"]
+
+[mcp_servers.geometry-engravings.env]
+GE_MCP_WS_PORT = "51788"
