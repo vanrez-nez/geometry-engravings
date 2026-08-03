@@ -25,4 +25,24 @@ describe("resolved SVG export", () => {
     expect(svg).toContain('data-engraving-level="1"');
     expect(svg).toContain('data-normalized-depth="0.500000"');
   });
+
+  it("inverts the surface and engraving depths", () => {
+    const document = createDocument();
+    document.invert = true;
+    document.shapes.push({
+      id: "cut",
+      type: "rectangle",
+      level: 1,
+      transform: IDENTITY_MATRIX,
+      holes: [],
+      x: 2,
+      y: 2,
+      width: 4,
+      height: 4,
+    });
+    const svg = exportResolvedSvg(document);
+    expect(svg).toContain('<rect width="100%" height="100%" fill="rgb(0 0 0)"/>');
+    expect(svg).toContain('fill="rgb(255 255 255)"');
+    expect(svg).toContain('data-normalized-depth="0.000000"');
+  });
 });

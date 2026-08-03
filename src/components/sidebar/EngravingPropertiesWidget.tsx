@@ -58,6 +58,7 @@ export function EngravingPropertiesWidget() {
         <NumericDragField ariaLabel="Levels" fieldLabel="L" label="Levels" min={2} max={32} step={1} value={engraving.levels} onValueChange={(value) => update((draft) => remapLevels(draft, value), "skip")} {...transaction} />
         <div className="grid gap-2">
           <label className="flex items-center justify-between gap-3 text-xs text-muted-foreground"><span>Grid guidelines</span><Switch aria-label="Grid guidelines" checked={engraving.showGrid} onCheckedChange={(value) => update((draft) => { draft.showGrid = value; })} size="sm" /></label>
+          <label className="flex items-center justify-between gap-3 text-xs text-muted-foreground"><span>Invert engraving</span><Switch aria-label="Invert engraving" checked={engraving.invert} onCheckedChange={(value) => update((draft) => { draft.invert = value; })} size="sm" /></label>
           <label className="flex items-center justify-between gap-3 text-xs text-muted-foreground"><span>Wrap X</span><Switch aria-label="Wrap X" checked={engraving.wrapX} onCheckedChange={(value) => update((draft) => { draft.wrapX = value; })} size="sm" /></label>
           <label className="flex items-center justify-between gap-3 text-xs text-muted-foreground"><span>Wrap Y</span><Switch aria-label="Wrap Y" checked={engraving.wrapY} onCheckedChange={(value) => update((draft) => { draft.wrapY = value; })} size="sm" /></label>
         </div>

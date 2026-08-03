@@ -14,6 +14,7 @@ describe("engraving document", () => {
   it("uses white for the surface and black for maximum depth", () => {
     expect(createDocument().preview.slabThickness).toBe(2);
     expect(createDocument().showGrid).toBe(true);
+    expect(createDocument().invert).toBe(false);
     expect(depthGray(0, 3)).toBe(255);
     expect(depthGray(1, 3)).toBe(128);
     expect(depthGray(2, 3)).toBe(0);
@@ -49,14 +50,16 @@ describe("engraving document", () => {
   });
 
   it("adds current preview defaults to older v1 projects", () => {
-    const legacy = createDocument() as unknown as { showGrid?: boolean; preview: Record<string, unknown> };
+    const legacy = createDocument() as unknown as { showGrid?: boolean; invert?: boolean; preview: Record<string, unknown> };
     delete legacy.showGrid;
+    delete legacy.invert;
     delete legacy.preview.wireframe;
     delete legacy.preview.lightPosition;
     const parsed = parseDocument(JSON.stringify(legacy));
     expect(parsed.preview.wireframe).toBe(false);
     expect(parsed.preview.lightPosition).toEqual({ x: -8, y: -10, z: 18 });
     expect(parsed.showGrid).toBe(true);
+    expect(parsed.invert).toBe(false);
   });
 
   it("migrates a legacy single engraving into a v2 project", () => {

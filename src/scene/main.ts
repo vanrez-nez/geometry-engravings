@@ -12,7 +12,7 @@ interface WorkerResponse {
 export class EngravingPreview {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
-  private readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 2000);
+  private readonly camera = new THREE.PerspectiveCamera(45, 1, 0.01, 2000);
   private readonly controls: OrbitControls;
   private readonly floor: THREE.GridHelper;
   private readonly keyLight: THREE.DirectionalLight;
@@ -101,6 +101,7 @@ export class EngravingPreview {
       width: document.width,
       height: document.height,
       levels: document.levels,
+      invert: document.invert,
       wrapX: document.wrapX,
       wrapY: document.wrapY,
       shapes: document.shapes,
@@ -132,6 +133,10 @@ export class EngravingPreview {
     this.material.dispose();
     this.wireframeMaterial.dispose();
     this.renderer.dispose();
+  }
+
+  resetCamera(): void {
+    this.fitCamera(this.fittedRadius);
   }
 
   private workerMessage(response: WorkerResponse): void {
@@ -186,6 +191,7 @@ export class EngravingPreview {
     );
     const center = boundingBox.getCenter(new THREE.Vector3());
     const radius = Math.max(1, boundingBox.getBoundingSphere(new THREE.Sphere()).radius);
+    this.fittedRadius = radius;
     // Match the editor from the front camera: X remains left-to-right while
     // SVG's downward Y is mapped to Three's upward screen direction.
     const transform = frontPreviewTransform(center);
@@ -194,12 +200,7 @@ export class EngravingPreview {
     this.controls.target.set(0, 0, 0);
     this.fitShadowCamera(radius);
     if (!this.mesh.userData.hasFitCamera) {
-      const distance = radius * 4;
-      this.fittedRadius = radius * 1.1;
-      this.camera.position.set(0, 0, distance);
-      this.camera.near = Math.max(0.01, distance / 200);
-      this.camera.far = distance * 20;
-      this.updateCameraFrustum();
+      this.fitCamera(radius);
       this.mesh.userData.hasFitCamera = true;
     }
     this.stats.textContent = `${response.payload.vertices.toLocaleString()} vertices · ${response.payload.triangles.toLocaleString()} triangles`;
@@ -220,24 +221,27 @@ export class EngravingPreview {
     this.keyLight.shadow.needsUpdate = true;
   }
 
+  private fitCamera(radius: number): void {
+    const verticalHalfFov = THREE.MathUtils.degToRad(this.camera.fov / 2);
+    const horizontalHalfFov = Math.atan(Math.tan(verticalHalfFov) * this.camera.aspect);
+    const limitingHalfFov = Math.min(verticalHalfFov, horizontalHalfFov);
+    const fittedDistance = (radius * 1.1) / Math.sin(limitingHalfFov);
+    const distance = Math.max(radius * 4, fittedDistance);
+    this.camera.position.set(0, 0, distance);
+    this.camera.up.set(0, 1, 0);
+    this.camera.zoom = 1;
+    this.camera.near = Math.max(0.01, distance / 200);
+    this.camera.far = distance * 20;
+    this.camera.updateProjectionMatrix();
+    this.controls.target.set(0, 0, 0);
+    this.controls.update();
+  }
+
   private resize(): void {
     const width = Math.max(1, this.canvas.clientWidth);
     const height = Math.max(1, this.canvas.clientHeight);
     this.renderer.setSize(width, height, false);
-    this.updateCameraFrustum(width, height);
-  }
-
-  private updateCameraFrustum(
-    width = Math.max(1, this.canvas.clientWidth),
-    height = Math.max(1, this.canvas.clientHeight),
-  ): void {
-    const aspect = width / height;
-    const halfHeight = aspect < 1 ? this.fittedRadius / aspect : this.fittedRadius;
-    const halfWidth = halfHeight * aspect;
-    this.camera.left = -halfWidth;
-    this.camera.right = halfWidth;
-    this.camera.top = halfHeight;
-    this.camera.bottom = -halfHeight;
+    this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
   }
 

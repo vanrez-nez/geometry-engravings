@@ -24,6 +24,7 @@ export function createDocument(name = "Engraving 1"): EngravingDocumentV1 {
     levels: 2,
     activeLevel: 1,
     showGrid: true,
+    invert: false,
     wrapX: true,
     wrapY: true,
     shapes: [],
@@ -110,6 +111,7 @@ export function clampDocument(document: EngravingDocumentV1): EngravingDocumentV
   document.levels = clampInteger(document.levels, 2, 32);
   document.activeLevel = clampInteger(document.activeLevel ?? 1, 1, document.levels - 1);
   document.showGrid = document.showGrid !== false;
+  document.invert = document.invert === true;
   document.preview.repeatX = clampInteger(document.preview.repeatX, 1, 8);
   document.preview.repeatY = clampInteger(document.preview.repeatY, 1, 8);
   document.preview.engravingDepth = clampNumber(
@@ -181,13 +183,17 @@ export function remapLevels(
   document.levels = newLevels;
 }
 
-export function depthGray(level: number, levels: number): number {
+export function normalizedDepth(level: number, levels: number, invert = false): number {
   const normalized = clampNumber(level / Math.max(1, levels - 1), 0, 1);
-  return Math.round(255 * (1 - normalized));
+  return invert ? 1 - normalized : normalized;
 }
 
-export function depthColor(level: number, levels: number): string {
-  const gray = depthGray(level, levels).toString(16).padStart(2, "0");
+export function depthGray(level: number, levels: number, invert = false): number {
+  return Math.round(255 * (1 - normalizedDepth(level, levels, invert)));
+}
+
+export function depthColor(level: number, levels: number, invert = false): string {
+  const gray = depthGray(level, levels, invert).toString(16).padStart(2, "0");
   return `#${gray}${gray}${gray}`;
 }
 

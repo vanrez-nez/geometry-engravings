@@ -53,6 +53,20 @@ describe("relief mesh", () => {
     expect(Array.from(mesh.positions).every(Number.isFinite)).toBe(true);
   });
 
+  it("raises engraving shapes and cuts the background when inverted", () => {
+    const document = createDocument();
+    document.invert = true;
+    document.wrapX = false;
+    document.wrapY = false;
+    document.preview.repeatX = 1;
+    document.preview.repeatY = 1;
+    document.shapes.push(rectangle("raised", 1, 3, 3, 5, 5));
+    const mesh = buildReliefMesh(document);
+    expect(meshCoversPointAtHeight(mesh, 4, 4, 0)).toBe(true);
+    expect(meshCoversPointAtHeight(mesh, 1, 1, -document.preview.engravingDepth)).toBe(true);
+    expect(meshCoversPointAtHeight(mesh, 4, 4, -document.preview.engravingDepth)).toBe(false);
+  });
+
   it("does not scale contour complexity with logical document area", () => {
     const small = createDocument();
     small.preview.repeatX = 1;

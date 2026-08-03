@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import polygonClipping, { type MultiPolygon, type Ring } from "polygon-clipping";
+import { normalizedDepth } from "../model/document";
 import { rectanglePolygon, repeatThresholds, resolveBaseThresholds } from "./contours";
 import type { EngravingDocumentV1, MeshPayload } from "../model/types";
 
@@ -28,7 +29,8 @@ export function buildReliefMesh(document: EngravingDocumentV1): MeshPayload {
       const surface = firstThreshold?.length
         ? polygonClipping.difference(tileDomain, firstThreshold)
         : tileDomain;
-      addHorizontal(translateMultiPolygon(surface, offsetX, offsetY), 0, true, positions, indices);
+      const surfaceZ = -normalizedDepth(0, document.levels, document.invert) * engravingDepth;
+      addHorizontal(translateMultiPolygon(surface, offsetX, offsetY), surfaceZ, true, positions, indices);
 
       for (let level = 1; level < document.levels; level += 1) {
         const threshold = baseThresholds[level - 1] ?? [];
@@ -36,9 +38,9 @@ export function buildReliefMesh(document: EngravingDocumentV1): MeshPayload {
         const band = deeper?.length
           ? polygonClipping.difference(threshold, deeper)
           : threshold;
-        const z = -(level / (document.levels - 1)) * engravingDepth;
+        const z = -normalizedDepth(level, document.levels, document.invert) * engravingDepth;
         addHorizontal(translateMultiPolygon(band, offsetX, offsetY), z, true, positions, indices);
-        const upperZ = -((level - 1) / (document.levels - 1)) * engravingDepth;
+        const upperZ = -normalizedDepth(level - 1, document.levels, document.invert) * engravingDepth;
         addThresholdWalls(
           threshold,
           upperZ,
@@ -61,6 +63,7 @@ export function buildReliefMesh(document: EngravingDocumentV1): MeshPayload {
     -slabThickness,
     engravingDepth,
     document.levels,
+    document.invert,
     repeatedThresholds,
     positions,
     indices,
@@ -178,6 +181,7 @@ function addOuterWalls(
   lowerZ: number,
   engravingDepth: number,
   levels: number,
+  invert: boolean,
   thresholds: MultiPolygon[],
   positions: number[],
   indices: number[],
@@ -219,7 +223,7 @@ function addOuterWalls(
         const threshold = thresholds[thresholdIndex];
         if (threshold && pointInMultiPolygon(midpoint, threshold)) level = thresholdIndex + 1;
       }
-      const upperZ = -(level / (levels - 1)) * engravingDepth;
+      const upperZ = -normalizedDepth(level, levels, invert) * engravingDepth;
       addWallSegment(start, end, upperZ, lowerZ, positions, indices);
     }
   }

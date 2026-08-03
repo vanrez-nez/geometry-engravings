@@ -529,14 +529,14 @@ export class SvgEditor {
     const strokeWidth = this.viewBox.width / Math.max(this.svg.clientWidth, 400);
     const shapeMarkup = this.document.shapes.map((shape) => {
       const selected = shape.id === this.selectedId ? " selected" : "";
-      return `<path class="engraving-shape${selected}" data-shape-id="${shape.id}" d="${shapePath(shape)}" transform="${matrixAttribute(shape.transform)}" fill="${depthColor(shape.level, this.document.levels)}" fill-rule="evenodd"/>`;
+      return `<path class="engraving-shape${selected}" data-shape-id="${shape.id}" d="${shapePath(shape)}" transform="${matrixAttribute(shape.transform)}" fill="${depthColor(shape.level, this.document.levels, this.document.invert)}" fill-rule="evenodd"/>`;
     }).join("");
     const draftMarkup = this.draftMarkup();
     const selectionMarkup = this.selectionMarkup(strokeWidth);
     const gridMarkup = this.document.showGrid ? this.gridMarkup(strokeWidth) : "";
     this.svg.innerHTML = `
       <rect class="editor-paper-shadow" x="0" y="0" width="${this.document.width}" height="${this.document.height}"/>
-      <rect class="editor-paper" x="0" y="0" width="${this.document.width}" height="${this.document.height}"/>
+      <rect class="editor-paper" x="0" y="0" width="${this.document.width}" height="${this.document.height}" style="fill:${depthColor(0, this.document.levels, this.document.invert)}"/>
       <g class="shape-layer">${shapeMarkup}</g>
       ${gridMarkup}
       ${draftMarkup}
