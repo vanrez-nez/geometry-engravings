@@ -281,6 +281,23 @@ describe("relief mesh", () => {
     expectNoDegenerateFaces(mesh);
     expectClosedManifold(mesh);
   });
+
+  it("drops zero-area triangulator artifacts from repeated rectilinear layers", () => {
+    const document = createDocument("Mayan k");
+    document.width = 12;
+    document.height = 8;
+    document.invert = true;
+    document.wrapX = true;
+    document.wrapY = true;
+    document.preview.repeatX = 3;
+    document.preview.repeatY = 1;
+    document.shapes = layerKRectangles();
+
+    const mesh = buildReliefMesh(document);
+    expect(mesh.triangles).toBeGreaterThan(0);
+    expectNoDegenerateFaces(mesh);
+    expectClosedManifold(mesh);
+  });
 });
 
 function rectangle(
@@ -333,6 +350,26 @@ function mayanRectangles(): EngravingShape[] {
   }));
 }
 
+function layerKRectangles(): EngravingShape[] {
+  const specs: Array<[number, number, number, number]> = [
+    [0, 0, 12, 1],
+    [0, 1, 1, 1],
+    [2, 2, 9, 1],
+    [2, 3, 1, 1],
+    [6, 3, 1, 2],
+    [10, 3, 1, 1],
+    [0, 3, 1, 3],
+    [4, 4, 1, 2],
+    [1, 5, 3, 1],
+    [8, 4, 1, 2],
+    [9, 5, 3, 1],
+    [6, 6, 1, 2],
+    [0, 7, 6, 1],
+    [7, 7, 5, 1],
+  ];
+  return specs.map(([x, y, width, height], index) => rectangle(`layer-k-${index}`, 1, x, y, width, height));
+}
+
 function expectClosedManifold(mesh: ReturnType<typeof buildReliefMesh>): void {
   const incidences = new Map<string, number>();
   for (let index = 0; index < mesh.indices.length; index += 3) {
@@ -342,7 +379,15 @@ function expectClosedManifold(mesh: ReturnType<typeof buildReliefMesh>): void {
       incidences.set(key, (incidences.get(key) ?? 0) + 1);
     }
   }
-  expect([...incidences.values()].every((count) => count === 2)).toBe(true);
+  const invalidEdges = [...incidences.entries()].filter(([, count]) => count !== 2);
+  expect(invalidEdges, `non-manifold edges ${JSON.stringify(invalidEdges.map(([key, count]) => ({
+    count,
+    points: key.split(":").map((value) => Number(value)).map((vertex) => [
+      mesh.positions[vertex * 3],
+      mesh.positions[vertex * 3 + 1],
+      mesh.positions[vertex * 3 + 2],
+    ]),
+  })))}`).toEqual([]);
 }
 
 function expectNoDegenerateFaces(mesh: ReturnType<typeof buildReliefMesh>): void {
@@ -355,7 +400,14 @@ function expectNoDegenerateFaces(mesh: ReturnType<typeof buildReliefMesh>): void
     const bx = mesh.positions[third]! - mesh.positions[first]!;
     const by = mesh.positions[third + 1]! - mesh.positions[first + 1]!;
     const bz = mesh.positions[third + 2]! - mesh.positions[first + 2]!;
-    expect(Math.hypot(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx)).toBeGreaterThan(1e-8);
+    expect(
+      Math.hypot(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx),
+      `degenerate face ${JSON.stringify(vertices.map((vertex) => [
+        mesh.positions[vertex],
+        mesh.positions[vertex + 1],
+        mesh.positions[vertex + 2],
+      ]))}`,
+    ).toBeGreaterThan(1e-8);
   }
 }
 

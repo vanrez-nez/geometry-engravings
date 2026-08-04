@@ -166,8 +166,7 @@ export class EngravingPreview {
     window.clearTimeout(this.updateTimer);
     this.worker.terminate();
     this.resizeObserver.disconnect();
-    this.mesh?.geometry.dispose();
-    this.wireframe?.geometry.dispose();
+    this.clearMesh();
     this.material.dispose();
     this.wireframeMaterial.dispose();
     this.renderer.dispose();
@@ -237,6 +236,7 @@ export class EngravingPreview {
     this.latestAppliedRevision = response.revision;
     if (response.error || !response.payload) {
       const error = response.error ?? "Geometry generation failed.";
+      this.clearMesh();
       this.stats.textContent = error;
       this.stats.classList.add("error");
       this.previewStatus = {
@@ -321,6 +321,20 @@ export class EngravingPreview {
       vertices: response.payload.vertices,
     };
     this.resolveReadyWaiters(response.revision);
+  }
+
+  private clearMesh(): void {
+    if (this.wireframe) {
+      this.wireframe.geometry.dispose();
+      this.wireframe.removeFromParent();
+      this.wireframe = null;
+    }
+    if (this.mesh) {
+      this.mesh.geometry.dispose();
+      this.mesh.removeFromParent();
+      this.mesh = null;
+    }
+    this.fittedRadius = 1;
   }
 
   private captureWithCamera(camera: THREE.PerspectiveCamera, requestedSize: number): HTMLCanvasElement {

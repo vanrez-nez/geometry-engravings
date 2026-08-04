@@ -63,13 +63,18 @@ export function triangulateMultiPolygon(multiPolygon: MultiPolygon): Triangle2D[
 }
 
 function triangulateValidated(multiPolygon: MultiPolygon, epsilon: number): Triangle2D[] {
-  const triangles = triangulateMultiPolygon(multiPolygon);
+  const contourPoints = multiPolygon.flatMap((polygon) => polygon.flatMap((ring) => openRing(ring))) as Point[];
+  const triangles = splitTrianglesAtCollinearPoints(
+    triangulateMultiPolygon(multiPolygon).filter((triangle) => !triangleIsDegenerate(triangle, epsilon)),
+    contourPoints,
+    epsilon,
+  );
   const expectedArea = multiPolygonArea(multiPolygon);
   let triangleArea = 0;
   for (const triangle of triangles) {
     const area = signedTriangleArea(triangle);
-    if (Math.abs(area) <= epsilon * epsilon) {
-      throw new Error("Relief triangulation produced a zero-area triangle.");
+    if (triangleIsDegenerate(triangle, epsilon)) {
+      throw new Error("Relief triangulation produced an unrepaired zero-area triangle.");
     }
     triangleArea += Math.abs(area);
   }
@@ -78,6 +83,54 @@ function triangulateValidated(multiPolygon: MultiPolygon, epsilon: number): Tria
     throw new Error(`Relief triangulation covers ${triangleArea}, expected ${expectedArea}.`);
   }
   return triangles;
+}
+
+function splitTrianglesAtCollinearPoints(
+  triangles: Triangle2D[],
+  points: Point[],
+  epsilon: number,
+): Triangle2D[] {
+  let result = triangles;
+  for (const point of points) {
+    result = result.flatMap((triangle) => {
+      const edgeIndex = triangleEdgeContainingPoint(triangle, point, epsilon);
+      if (edgeIndex === -1) return [triangle];
+      const start = triangle[edgeIndex]!;
+      const end = triangle[(edgeIndex + 1) % 3]!;
+      const opposite = triangle[(edgeIndex + 2) % 3]!;
+      return [
+        [start, point, opposite],
+        [point, end, opposite],
+      ];
+    });
+  }
+  return result;
+}
+
+function triangleEdgeContainingPoint(triangle: Triangle2D, point: Point, epsilon: number): number {
+  for (let index = 0; index < 3; index += 1) {
+    const start = triangle[index]!;
+    const end = triangle[(index + 1) % 3]!;
+    const dx = end[0] - start[0];
+    const dy = end[1] - start[1];
+    const lengthSquared = dx * dx + dy * dy;
+    if (lengthSquared <= epsilon * epsilon) continue;
+    const t = ((point[0] - start[0]) * dx + (point[1] - start[1]) * dy) / lengthSquared;
+    const endpointTolerance = epsilon / Math.sqrt(lengthSquared);
+    if (t <= endpointTolerance || t >= 1 - endpointTolerance) continue;
+    const cross = (point[0] - start[0]) * dy - (point[1] - start[1]) * dx;
+    if (Math.abs(cross) <= epsilon * Math.sqrt(lengthSquared)) return index;
+  }
+  return -1;
+}
+
+function triangleIsDegenerate(triangle: Triangle2D, epsilon: number): boolean {
+  const edgeScale = Math.max(
+    Math.hypot(triangle[1][0] - triangle[0][0], triangle[1][1] - triangle[0][1]),
+    Math.hypot(triangle[2][0] - triangle[1][0], triangle[2][1] - triangle[1][1]),
+    Math.hypot(triangle[0][0] - triangle[2][0], triangle[0][1] - triangle[2][1]),
+  );
+  return Math.abs(signedTriangleArea(triangle)) <= epsilon * Math.max(edgeScale, epsilon);
 }
 
 class ReliefMeshBuilder {
