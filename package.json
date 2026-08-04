@@ -8,6 +8,7 @@
     "dev:proxy": "bash scripts/devsite.sh",
     "build": "tsc && vite build",
     "mcp:server": "node scripts/geometry-engravings-mcp-server.mjs",
+    "pixel-grid": "node scripts/extract-pixel-grid.mjs",
     "preview": "vite preview --host 127.0.0.1",
     "test": "vitest run"
   },
@@ -36,6 +37,7 @@
     "@types/react-dom": "^19.2.4",
     "@types/three": "^0.184.1",
     "@vitejs/plugin-react": "^6.0.5",
+    "sharp": "^0.35.3",
     "tailwindcss": "^4.3.3",
     "typescript": "6.0.3",
     "vite": "8.0.16",

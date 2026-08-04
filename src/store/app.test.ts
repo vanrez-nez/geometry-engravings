@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { activeEngraving, cloneDocument, createEngravingDocument, IDENTITY_MATRIX } from "@/model/document";
 import { applyPencilStroke } from "@/editor/pencil";
+import { shapeBounds } from "@/geometry/contours";
 import type { EngravingShape } from "@/model/types";
 import { useWorkspaceStore } from "./app";
 
@@ -120,6 +121,35 @@ describe("workspace store", () => {
     useWorkspaceStore.getState().addEngraving();
     expect(useWorkspaceStore.getState().selectedShapeIds).toEqual([]);
   });
+
+  it("flips the current selection around its combined bounds as one undoable operation", () => {
+    useWorkspaceStore.getState().updateActiveEngraving((engraving) => {
+      engraving.shapes.push(
+        rectangleAt("left", 1, 2, 2, 2),
+        rectangleAt("middle", 4, 5, 1, 1),
+        rectangleAt("right", 7, 8, 1, 2),
+      );
+    });
+    useWorkspaceStore.getState().clearHistory();
+    useWorkspaceStore.getState().setSelectedShapeIds(["right", "left"]);
+
+    useWorkspaceStore.getState().flipSelectedShapes("horizontal");
+
+    let engraving = activeEngraving(useWorkspaceStore.getState().document);
+    expect(boundsOf(engraving.shapes, "left")).toEqual({ minX: 6, minY: 2, maxX: 8, maxY: 4 });
+    expect(boundsOf(engraving.shapes, "right")).toEqual({ minX: 1, minY: 8, maxX: 2, maxY: 10 });
+    expect(boundsOf(engraving.shapes, "middle")).toEqual({ minX: 4, minY: 5, maxX: 5, maxY: 6 });
+    expect(useWorkspaceStore.getState().selectedShapeIds).toEqual(["left", "right"]);
+    expect(useWorkspaceStore.getState().historyPast).toHaveLength(1);
+
+    useWorkspaceStore.getState().undoHistory();
+    useWorkspaceStore.getState().flipSelectedShapes("vertical");
+
+    engraving = activeEngraving(useWorkspaceStore.getState().document);
+    expect(boundsOf(engraving.shapes, "left")).toEqual({ minX: 1, minY: 8, maxX: 3, maxY: 10 });
+    expect(boundsOf(engraving.shapes, "right")).toEqual({ minX: 7, minY: 2, maxX: 8, maxY: 4 });
+    expect(boundsOf(engraving.shapes, "middle")).toEqual({ minX: 4, minY: 5, maxX: 5, maxY: 6 });
+  });
 });
 
 function rectangle(id: string, level: number): EngravingShape {
@@ -128,4 +158,10 @@ function rectangle(id: string, level: number): EngravingShape {
 
 function rectangleAt(id: string, x: number, y: number, width: number, height: number): EngravingShape {
   return { id, type: "rectangle", level: 1, transform: IDENTITY_MATRIX, holes: [], x, y, width, height };
+}
+
+function boundsOf(shapes: EngravingShape[], id: string): ReturnType<typeof shapeBounds> {
+  const shape = shapes.find((candidate) => candidate.id === id);
+  if (!shape) throw new Error(`missing shape ${id}`);
+  return shapeBounds(shape);
 }

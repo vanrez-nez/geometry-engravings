@@ -25,7 +25,23 @@ npm test
 npm run build
 npm run dev:proxy
 npm run mcp:server
+npm run pixel-grid -- path/to/pixel-art.png
 ```
+
+## Pixel Grid Extractor
+
+`scripts/extract-pixel-grid.mjs` decodes common image formats, thresholds foreground from background, scans
+every row and column for repeated foreground runs, and uses the minimum supported run as the square cell
+size. It derives the required row/column count from the image dimensions and samples only the center pixel
+of every cell, avoiding antialiasing and glow along cell edges.
+
+```sh
+npm run pixel-grid -- path/to/pixel-art.png
+npm run pixel-grid -- path/to/pixel-art.png --format ascii
+```
+
+Automatic threshold, foreground polarity, and run support can be overridden with `--threshold`,
+`--foreground`, and `--support`.
 
 ## MCP Server
 

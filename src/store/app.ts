@@ -8,9 +8,12 @@ import {
   createDocument,
   createEngravingDocument,
   createId,
+  multiplyMatrices,
   remapLevels,
+  scalingMatrix,
   translateShape,
 } from "@/model/document";
+import { shapeBounds } from "@/geometry/contours";
 import type { EditorTool, EngravingDocumentV1, EngravingDocumentV3, EngravingShape } from "@/model/types";
 
 type HistorySnapshot = {
@@ -40,6 +43,7 @@ interface WorkspaceStore {
   deleteEngraving: (id?: string) => void;
   deleteSelectedShapes: () => void;
   emitEditorCommand: (id: EditorCommand) => void;
+  flipSelectedShapes: (axis: "horizontal" | "vertical") => void;
   pasteShapes: (shapes: EngravingShape[]) => void;
   redoHistory: () => void;
   renameEngraving: (id: string, name: string) => void;
@@ -147,6 +151,34 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
     };
   }),
   emitEditorCommand: (id) => set({ editorCommand: { id, issuedAt: Date.now() } }),
+  flipSelectedShapes: (axis) => set((state) => {
+    if (state.selectedShapeIds.length === 0) return state;
+    const document = cloneEngravingDocument(state.document);
+    const engraving = activeEngraving(document);
+    const selectedIds = new Set(state.selectedShapeIds);
+    const shapes = engraving.shapes.filter((shape) => selectedIds.has(shape.id));
+    if (shapes.length === 0) return state;
+    const bounds = shapes.map((shape) => shapeBounds(shape, engraving.preview.curveTolerance));
+    const minX = Math.min(...bounds.map((value) => value.minX));
+    const minY = Math.min(...bounds.map((value) => value.minY));
+    const maxX = Math.max(...bounds.map((value) => value.maxX));
+    const maxY = Math.max(...bounds.map((value) => value.maxY));
+    const centerX = (minX + maxX) / 2;
+    const centerY = (minY + maxY) / 2;
+    const reflection = scalingMatrix(
+      axis === "horizontal" ? -1 : 1,
+      axis === "vertical" ? -1 : 1,
+      centerX,
+      centerY,
+    );
+    for (const shape of shapes) shape.transform = multiplyMatrices(reflection, shape.transform);
+    const direction = axis === "horizontal" ? "horizontally" : "vertically";
+    return {
+      ...documentPatch(state, document, "checkpoint"),
+      activeTool: "select",
+      editorStatus: `Flipped ${shapes.length} ${shapes.length === 1 ? "shape" : "shapes"} ${direction}.`,
+    };
+  }),
   pasteShapes: (shapes) => set((state) => {
     if (shapes.length === 0) return state;
     const document = cloneEngravingDocument(state.document);
