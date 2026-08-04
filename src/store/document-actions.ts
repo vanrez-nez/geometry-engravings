@@ -1,6 +1,5 @@
 import { cloneEngravingDocument, migrateEngravingDocument } from "@/model/document";
-import type { EngravingDocumentV3 } from "@/model/types";
-import { downloadText } from "@/export/svg";
+import { downloadDocumentExport, type DocumentExportFormat } from "@/export/document";
 import { useWorkspaceStore } from "@/store/app";
 import { useDocumentLibraryStore, type DocumentEntry } from "@/store/document-library";
 
@@ -67,14 +66,7 @@ export function activeTitle(): string {
   return activeId ? documents[activeId]?.title ?? "Untitled" : "Untitled";
 }
 
-export function downloadActiveDocument(): void {
-  const document: EngravingDocumentV3 = {
-    ...cloneEngravingDocument(useWorkspaceStore.getState().document),
-    metadata: { title: activeTitle() },
-  };
-  downloadText(`${fileBaseName(activeTitle())}.engraving.json`, `${JSON.stringify(document, null, 2)}\n`, "application/json");
-}
-
-function fileBaseName(title: string): string {
-  return title.trim().replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase() || "engraving";
+export function downloadActiveDocument(format: DocumentExportFormat = "editable"): void {
+  const title = activeTitle();
+  downloadDocumentExport(useWorkspaceStore.getState().document, title, format);
 }

@@ -18,6 +18,19 @@ Each locally saved document can contain multiple named engravings. Every engravi
 
 The 3D preview unions contours at each depth threshold before triangulation. Its mesh density follows curve tolerance and contour complexity rather than the document's pixel area.
 
+## Document Export
+
+`File > Export > Document` can save either the complete editable document or an optimized runtime JSON
+file. Optimized exports contain no document metadata, editor state, source shapes, or preview settings. Each
+named engraving becomes a kebab-case layer ID; repeated IDs receive `-2`, `-3`, and later suffixes in
+document order.
+
+Each optimized layer stores its width, height, level count, and a base64 byte stream. Cell depths are sampled
+at integer cell centers in top-left row-major order, with inversion already applied, then packed using
+`ceil(log2(levels))` bits per cell. Values are written least-significant-bit first across byte boundaries and
+unused bits in the final byte are zero. Optimized files are runtime assets and cannot be loaded back into the
+editor.
+
 ## Commands
 
 ```sh
