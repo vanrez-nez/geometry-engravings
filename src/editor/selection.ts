@@ -21,13 +21,14 @@ export function shapesContainedByRectangle(
   shapes: EngravingShape[],
   rectangle: SelectionRectangle,
   curveTolerance: number,
-): string[] {
+): number[] {
   if (rectangle.width <= 1e-9 || rectangle.height <= 1e-9) return [];
   const epsilon = Math.max(1, rectangle.width, rectangle.height) * 1e-9;
   const maxX = rectangle.x + rectangle.width;
   const maxY = rectangle.y + rectangle.height;
   return shapes
-    .filter((shape) => {
+    .map((shape, index) => ({ shape, index }))
+    .filter(({ shape }) => {
       const polygon = shapeToPolygon(shape, curveTolerance);
       if (polygon.length === 0) return false;
       return polygon.every((ring) => ring.every(([x, y]) => (
@@ -37,5 +38,5 @@ export function shapesContainedByRectangle(
         && y <= maxY + epsilon
       )));
     })
-    .map((shape) => shape.id);
+    .map(({ index }) => index);
 }

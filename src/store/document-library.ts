@@ -4,14 +4,15 @@ import { persist } from "zustand/middleware";
 import {
   createEngravingDocument,
   DOCUMENT_LIBRARY_STORAGE_KEY,
+  encodeCompactDocument,
   LEGACY_STORAGE_KEY,
   migrateEngravingDocument,
   STORAGE_KEY,
 } from "@/model/document";
-import type { EngravingDocumentV3 } from "@/model/types";
+import type { EngravingDocumentV4 } from "@/model/types";
 
 export interface DocumentEntry {
-  document: EngravingDocumentV3;
+  document: EngravingDocumentV4;
   id: string;
   title: string;
   updatedAt: number;
@@ -22,10 +23,57 @@ interface DocumentLibraryStore {
   documents: Record<string, DocumentEntry>;
   createDocument: () => DocumentEntry;
   deleteDocument: (id: string) => DocumentEntry | null;
-  importDocument: (document: EngravingDocumentV3, title?: string) => DocumentEntry;
+  importDocument: (document: EngravingDocumentV4, title?: string) => DocumentEntry;
   renameDocument: (id: string, title: string) => void;
-  saveActive: (document: EngravingDocumentV3) => DocumentEntry;
+  saveActive: (document: EngravingDocumentV4) => DocumentEntry;
   setActive: (id: string) => DocumentEntry | null;
+}
+
+type PersistedEntryV2 = [id: string, title: string, updatedAt: number, document: unknown];
+
+export function encodePersistedLibrary(state: Pick<DocumentLibraryStore, "activeId" | "documents">) {
+  return {
+    activeId: state.activeId,
+    documents: Object.values(state.documents).map((entry): PersistedEntryV2 => [
+      entry.id,
+      entry.title,
+      entry.updatedAt,
+      encodeCompactDocument(entry.document, { includeTitle: false }),
+    ]),
+  };
+}
+
+export function hydratePersistedLibrary(persisted: unknown): Pick<DocumentLibraryStore, "activeId" | "documents"> {
+  const stored = persisted as { activeId?: unknown; documents?: unknown } | undefined;
+  const rawDocuments = stored?.documents;
+  const documents: Record<string, DocumentEntry> = {};
+  if (Array.isArray(rawDocuments)) {
+    for (const value of rawDocuments) {
+      if (!Array.isArray(value) || value.length !== 4) continue;
+      const [id, title, updatedAt, document] = value;
+      if (typeof id !== "string" || typeof title !== "string" || typeof updatedAt !== "number") continue;
+      documents[id] = { id, title, updatedAt, document: migrateEngravingDocument(document, title) };
+    }
+  } else if (rawDocuments && typeof rawDocuments === "object") {
+    for (const [id, value] of Object.entries(rawDocuments)) {
+      if (!value || typeof value !== "object") continue;
+      const entry = value as { title?: unknown; updatedAt?: unknown; document?: unknown };
+      if (typeof entry.title !== "string" || typeof entry.updatedAt !== "number") continue;
+      documents[id] = {
+        id,
+        title: entry.title,
+        updatedAt: entry.updatedAt,
+        document: migrateEngravingDocument(entry.document, entry.title),
+      };
+    }
+  }
+  const requestedActiveId = typeof stored?.activeId === "string" ? stored.activeId : null;
+  return {
+    activeId: requestedActiveId && documents[requestedActiveId]
+      ? requestedActiveId
+      : Object.keys(documents)[0] ?? null,
+    documents,
+  };
 }
 
 function newId(): string {
@@ -41,11 +89,11 @@ function nextUntitledTitle(documents: Record<string, DocumentEntry>): string {
   return maximum === 0 ? "Untitled" : `Untitled ${maximum + 1}`;
 }
 
-function withTitle(document: EngravingDocumentV3, title: string): EngravingDocumentV3 {
+function withTitle(document: EngravingDocumentV4, title: string): EngravingDocumentV4 {
   return { ...structuredClone(document), metadata: { title } };
 }
 
-function createEntry(documents: Record<string, DocumentEntry>, document: EngravingDocumentV3, title?: string): DocumentEntry {
+function createEntry(documents: Record<string, DocumentEntry>, document: EngravingDocumentV4, title?: string): DocumentEntry {
   const resolvedTitle = title?.trim() || document.metadata.title.trim() || nextUntitledTitle(documents);
   return {
     document: withTitle(document, resolvedTitle),
@@ -129,17 +177,15 @@ export const useDocumentLibraryStore = create<DocumentLibraryStore>()(
     }),
     {
       name: DOCUMENT_LIBRARY_STORAGE_KEY,
-      version: 1,
+      version: 2,
+      partialize: (state) => encodePersistedLibrary(state) as unknown as DocumentLibraryStore,
+      migrate: (persisted) => persisted as DocumentLibraryStore,
       merge: (persisted, current) => {
-        const stored = persisted as Partial<DocumentLibraryStore> | undefined;
-        const documents = Object.fromEntries(Object.entries(stored?.documents ?? {}).map(([id, entry]) => [id, {
-          ...entry,
-          document: migrateEngravingDocument(entry.document, entry.title),
-        }]));
+        const hydrated = hydratePersistedLibrary(persisted);
         return {
           ...current,
-          activeId: stored?.activeId && documents[stored.activeId] ? stored.activeId : Object.keys(documents)[0] ?? current.activeId,
-          documents: Object.keys(documents).length > 0 ? documents : current.documents,
+          activeId: hydrated.activeId ?? current.activeId,
+          documents: Object.keys(hydrated.documents).length > 0 ? hydrated.documents : current.documents,
         };
       },
     },

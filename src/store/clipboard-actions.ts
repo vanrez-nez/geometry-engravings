@@ -4,8 +4,8 @@ import { useWorkspaceStore } from "@/store/app";
 
 export async function copySelectedShapesToClipboard(): Promise<void> {
   const state = useWorkspaceStore.getState();
-  const selected = new Set(state.selectedShapeIds);
-  const shapes = activeEngraving(state.document).shapes.filter((shape) => selected.has(shape.id));
+  const selected = new Set(state.selectedShapeIndices);
+  const shapes = activeEngraving(state.document).shapes.filter((_, index) => selected.has(index));
   if (shapes.length === 0) return;
   state.resetPasteSequence();
   const wroteSystemClipboard = await writeShapeClipboard(shapes);

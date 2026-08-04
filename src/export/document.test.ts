@@ -37,8 +37,8 @@ describe("optimized document export", () => {
     engraving.height = 2;
     engraving.levels = 3;
     engraving.shapes = [
-      rectangle("shallow", 1, 0, 0, 2, 1),
-      rectangle("deep", 2, 1, 0, 2, 2),
+      rectangle(1, 0, 0, 2, 1),
+      rectangle(2, 1, 0, 2, 2),
     ];
 
     expect(resolvedCellDepths(engraving)).toEqual([
@@ -53,7 +53,7 @@ describe("optimized document export", () => {
     engraving.height = 1;
     engraving.levels = 3;
     engraving.wrapX = true;
-    const wrapped = rectangle("wrapped", 2, 3, 0, 2, 1);
+    const wrapped = rectangle(2, 3, 0, 2, 1);
     wrapped.holes = [makeContour([[3, 0], [4, 0], [4, 1], [3, 1]])];
     engraving.shapes = [wrapped];
 
@@ -86,7 +86,6 @@ describe("optimized document export", () => {
   it("emits only the runtime envelope and packed layer fields", () => {
     const document = createEngravingDocument("Secret title");
     const first = document.engravings[0]!;
-    first.id = "source-id";
     first.name = "Stone Face";
     first.width = 2;
     first.height = 1;
@@ -106,17 +105,13 @@ describe("optimized document export", () => {
     );
   });
 
-  it("keeps editable exports unchanged and optimized JSON whitespace-free", () => {
+  it("writes editable exports with the compact v4 codec and keeps optimized JSON whitespace-free", () => {
     const document = createEngravingDocument("Stored title");
     const editable = serializeDocumentExport(document, "Export title", "editable");
     const optimized = serializeDocumentExport(document, "Export title", "optimized");
 
-    expect(JSON.parse(editable)).toMatchObject({
-      version: 3,
-      metadata: { title: "Export title" },
-      activeEngravingId: document.activeEngravingId,
-    });
-    expect(editable.endsWith("\n")).toBe(true);
+    expect(JSON.parse(editable)).toMatchObject({ v: 4, t: "Export title", e: [{ s: [16, 16] }] });
+    expect(editable.endsWith("\n")).toBe(false);
     expect(optimized).toBe(JSON.stringify(JSON.parse(optimized)));
     expect(optimized).not.toContain("Export title");
     expect(documentExportFileName("Export title", "editable"))
@@ -127,7 +122,6 @@ describe("optimized document export", () => {
 });
 
 function rectangle(
-  id: string,
   level: number,
   x: number,
   y: number,
@@ -135,7 +129,6 @@ function rectangle(
   height: number,
 ): RectangleShape {
   return {
-    id,
     type: "rectangle" as const,
     level,
     transform: IDENTITY_MATRIX,

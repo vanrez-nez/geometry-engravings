@@ -15,7 +15,7 @@ export interface PencilRectangle {
 
 export interface PencilStrokeResult {
   changed: boolean;
-  selectedIds: string[];
+  selectedIndices: number[];
 }
 
 export type PencilMode = "paint" | "erase";
@@ -34,7 +34,6 @@ export function applyPencilStroke(
   engraving: EngravingDocumentV1,
   cells: Iterable<PencilCell>,
   mode: PencilMode,
-  idForRectangle: (rectangle: PencilRectangle, index: number) => string,
 ): PencilStrokeResult {
   const stroke = new Set<string>();
   for (const cell of cells) {
@@ -42,7 +41,7 @@ export function applyPencilStroke(
     if (cell.x < 0 || cell.y < 0 || cell.x >= engraving.width || cell.y >= engraving.height) continue;
     stroke.add(cellKey(cell.x, cell.y));
   }
-  if (stroke.size === 0) return { changed: false, selectedIds: [] };
+  if (stroke.size === 0) return { changed: false, selectedIndices: [] };
 
   const editable = engraving.shapes.flatMap((shape, index): EditableRectangle[] => {
     if (shape.type !== "rectangle" || shape.level !== engraving.activeLevel || shape.holes.length > 0) return [];
@@ -50,29 +49,29 @@ export function applyPencilStroke(
     return bounds ? [{ bounds, index, shape }] : [];
   });
   const before = new Set<string>();
-  const owners = new Map<string, Set<string>>();
+  const owners = new Map<string, Set<number>>();
   for (const rectangle of editable) {
     forEachRectangleCell(rectangle.bounds, (key) => {
       before.add(key);
-      const ids = owners.get(key) ?? new Set<string>();
-      ids.add(rectangle.shape.id);
-      owners.set(key, ids);
+      const indices = owners.get(key) ?? new Set<number>();
+      indices.add(rectangle.index);
+      owners.set(key, indices);
     });
   }
 
   const after = new Set(before);
   if (mode === "paint") for (const key of stroke) after.add(key);
   else for (const key of stroke) after.delete(key);
-  if (sameCells(before, after)) return { changed: false, selectedIds: [] };
+  if (sameCells(before, after)) return { changed: false, selectedIndices: [] };
 
   const componentSource = mode === "paint" ? after : before;
   const seeds = [...stroke].filter((key) => componentSource.has(key));
   const affectedSourceCells = connectedCells(componentSource, seeds, engraving.width, engraving.height);
-  if (affectedSourceCells.size === 0) return { changed: false, selectedIds: [] };
+  if (affectedSourceCells.size === 0) return { changed: false, selectedIndices: [] };
 
-  const affectedIds = new Set<string>();
+  const affectedIndices = new Set<number>();
   for (const key of affectedSourceCells) {
-    for (const id of owners.get(key) ?? []) affectedIds.add(id);
+    for (const index of owners.get(key) ?? []) affectedIndices.add(index);
   }
   const replacementCells = new Set<string>();
   for (const key of affectedSourceCells) if (after.has(key)) replacementCells.add(key);
@@ -80,23 +79,13 @@ export function applyPencilStroke(
     for (const key of connectedCells(after, seeds, engraving.width, engraving.height)) replacementCells.add(key);
   }
 
-  const removed = editable.filter((rectangle) => affectedIds.has(rectangle.shape.id));
+  const removed = editable.filter((rectangle) => affectedIndices.has(rectangle.index));
   const insertionIndex = removed.length > 0
     ? Math.min(...removed.map((rectangle) => rectangle.index))
     : engraving.shapes.length;
-  const reusableIds = new Map<string, string[]>();
-  for (const rectangle of removed) {
-    const key = rectangleKey(rectangle.bounds);
-    const ids = reusableIds.get(key) ?? [];
-    ids.push(rectangle.shape.id);
-    reusableIds.set(key, ids);
-  }
-
   const traced = traceMaximalRectangles(replacementCells);
-  const replacements = traced.map((rectangle, index): RectangleShape => {
-    const reusable = reusableIds.get(rectangleKey(rectangle));
+  const replacements = traced.map((rectangle): RectangleShape => {
     return {
-      id: reusable?.shift() ?? idForRectangle(rectangle, index),
       type: "rectangle",
       level: engraving.activeLevel,
       transform: IDENTITY_MATRIX,
@@ -104,10 +93,14 @@ export function applyPencilStroke(
       ...rectangle,
     };
   });
-  const untouched = engraving.shapes.filter((shape) => !affectedIds.has(shape.id));
-  untouched.splice(Math.min(insertionIndex, untouched.length), 0, ...replacements);
+  const untouched = engraving.shapes.filter((_, index) => !affectedIndices.has(index));
+  const replacementIndex = Math.min(insertionIndex, untouched.length);
+  untouched.splice(replacementIndex, 0, ...replacements);
   engraving.shapes = untouched;
-  return { changed: true, selectedIds: replacements.map((shape) => shape.id) };
+  return {
+    changed: true,
+    selectedIndices: replacements.map((_, index) => replacementIndex + index),
+  };
 }
 
 export function pencilLineCells(start: PencilCell, end: PencilCell): PencilCell[] {
@@ -242,10 +235,6 @@ function uniqueCells(cells: PencilCell[]): PencilCell[] {
 
 function compareCells(a: PencilCell, b: PencilCell): number {
   return a.y - b.y || a.x - b.x;
-}
-
-function rectangleKey(rectangle: PencilRectangle): string {
-  return `${rectangle.x},${rectangle.y},${rectangle.width},${rectangle.height}`;
 }
 
 function cellKey(x: number, y: number): string {

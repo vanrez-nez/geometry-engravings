@@ -16,15 +16,15 @@ const CALL_TIMEOUT_MS = Number.parseInt(process.env.GE_MCP_CALL_TIMEOUT_MS || "2
 const bridge = new SharedPageBridge({ host: WS_HOST, port: WS_PORT, callTimeoutMs: CALL_TIMEOUT_MS });
 void bridge.start();
 
-const OBJ = (properties = {}, required = []) => ({ type: "object", properties, required });
+const OBJ = (properties = {}, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 const STRING = { type: "string" };
-const ID = { type: "string", description: "stable document object id" };
+const STABLE_ID = { type: "string", description: "stable library or snapshot id" };
+const INDEX = { type: "integer", minimum: 0 };
 const point = { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 };
 const matrix = { type: "array", items: { type: "number" }, minItems: 6, maxItems: 6 };
 const bezierNode = OBJ({ point, in: point, out: point }, ["point", "in", "out"]);
 const contour = OBJ({ nodes: { type: "array", items: bezierNode, minItems: 3 } }, ["nodes"]);
 const shapeCommon = {
-  id: { type: "string", description: "optional; generated when omitted" },
   level: { type: "integer" },
   transform: matrix,
   holes: { type: "array", items: contour },
@@ -37,17 +37,17 @@ const shape = {
     OBJ({ ...shapeCommon, type: { const: "path" }, contour }, ["type", "contour"]),
   ],
 };
-const targetEngraving = { engravingId: { type: "string", description: "defaults to the active engraving" } };
+const targetEngraving = { engravingIndex: { ...INDEX, description: "zero-based; defaults to the active engraving" } };
 const imageOptions = {
   size: { type: "integer", minimum: 64, maximum: 2048, description: "render size in pixels; default 768" },
   maxDim: { type: "integer", minimum: 64, maximum: 2048, description: "maximum output side; default 768" },
 };
 
 const tools = [
-  { name: "get_document", description: "Get the full live Geometry Engravings V3 document.", inputSchema: OBJ() },
+  { name: "get_document", description: "Get the full live Geometry Engravings V4 document.", inputSchema: OBJ() },
   { name: "get_workspace_state", description: "Get active engraving/version, selection, tool, status, and undo/redo availability.", inputSchema: OBJ() },
   { name: "list_engravings", description: "List engraving summaries in document order.", inputSchema: OBJ() },
-  { name: "get_engraving", description: "Get one engraving by id, or the active engraving when omitted.", inputSchema: OBJ({ id: ID }) },
+  { name: "get_engraving", description: "Get one engraving by zero-based index, or the active engraving when omitted.", inputSchema: OBJ(targetEngraving) },
   { name: "list_shapes", description: "Get all shapes in one engraving in stacking order.", inputSchema: OBJ(targetEngraving) },
   { name: "get_resolved_svg", description: "Resolve the exact depth bands of one engraving and return SVG text.", inputSchema: OBJ(targetEngraving) },
   { name: "get_preview_status", description: "Get current geometry worker readiness, revision, vertex/triangle counts, and error state.", inputSchema: OBJ() },
@@ -63,42 +63,42 @@ const tools = [
   {
     name: "update_engraving",
     description: "Patch engraving dimensions, levels, grid/wrap/invert, or preview settings. Activates the target and auto-snapshots first.",
-    inputSchema: OBJ({ id: ID, patch: { type: "object" } }, ["patch"]),
+    inputSchema: OBJ({ ...targetEngraving, patch: { type: "object" } }, ["patch"]),
   },
-  { name: "remove_engraving", description: "Remove an engraving except the final one. Auto-snapshots first.", inputSchema: OBJ({ id: ID }) },
-  { name: "select_engraving", description: "Activate an engraving in the live UI. Auto-snapshots first.", inputSchema: OBJ({ id: ID }, ["id"]) },
+  { name: "remove_engraving", description: "Remove an engraving except the final one. Auto-snapshots first.", inputSchema: OBJ({ engravingIndex: INDEX }, ["engravingIndex"]) },
+  { name: "select_engraving", description: "Activate an engraving in the live UI. Auto-snapshots first.", inputSchema: OBJ({ engravingIndex: INDEX }, ["engravingIndex"]) },
   {
     name: "reorder_engraving",
     description: "Move one engraving above or below another. Auto-snapshots first.",
-    inputSchema: OBJ({ sourceId: ID, targetId: ID, edge: { type: "string", enum: ["top", "bottom"] } }, ["sourceId", "targetId", "edge"]),
+    inputSchema: OBJ({ sourceIndex: INDEX, targetIndex: INDEX, edge: { type: "string", enum: ["top", "bottom"] } }, ["sourceIndex", "targetIndex", "edge"]),
   },
   {
     name: "add_shapes",
-    description: "Add a validated batch of shapes, activate its engraving, and select the new shapes. Missing ids/default fields are generated. Auto-snapshots first.",
+    description: "Add a validated batch of shapes, activate its engraving, and select the new shapes. Missing default fields are generated. Auto-snapshots first.",
     inputSchema: OBJ({ ...targetEngraving, shapes: { type: "array", items: shape, minItems: 1 } }, ["shapes"]),
   },
   {
     name: "update_shape",
-    description: "Patch one shape without changing its id or type; holes and transforms are supported. Activates and selects it. Auto-snapshots first.",
-    inputSchema: OBJ({ ...targetEngraving, id: ID, patch: { type: "object" } }, ["id", "patch"]),
+    description: "Patch one shape by zero-based index without changing its type; holes and transforms are supported. Activates and selects it. Auto-snapshots first.",
+    inputSchema: OBJ({ ...targetEngraving, shapeIndex: INDEX, patch: { type: "object" } }, ["shapeIndex", "patch"]),
   },
   {
     name: "remove_shapes",
-    description: "Remove a validated batch of shape ids. Auto-snapshots first.",
-    inputSchema: OBJ({ ...targetEngraving, ids: { type: "array", items: ID, minItems: 1 } }, ["ids"]),
+    description: "Remove a validated batch of zero-based shape indices. Auto-snapshots first.",
+    inputSchema: OBJ({ ...targetEngraving, shapeIndices: { type: "array", items: INDEX, minItems: 1 } }, ["shapeIndices"]),
   },
   {
     name: "move_shape",
     description: "Move a shape to a zero-based stacking index. Auto-snapshots first.",
-    inputSchema: OBJ({ ...targetEngraving, id: ID, index: { type: "integer", minimum: 0 } }, ["id", "index"]),
+    inputSchema: OBJ({ ...targetEngraving, shapeIndex: INDEX, targetIndex: INDEX }, ["shapeIndex", "targetIndex"]),
   },
-  { name: "set_selection", description: "Set the live active engraving's selected shape ids; an empty array clears selection.", inputSchema: OBJ({ ids: { type: "array", items: ID } }, ["ids"]) },
+  { name: "set_selection", description: "Set the live active engraving's selected shape indices; an empty array clears selection.", inputSchema: OBJ({ shapeIndices: { type: "array", items: INDEX } }, ["shapeIndices"]) },
   { name: "list_snapshots", description: "List automatic and manual document safety snapshots, newest first.", inputSchema: OBJ() },
   { name: "create_snapshot", description: "Create a named manual document safety snapshot.", inputSchema: OBJ({ label: STRING }) },
-  { name: "restore_snapshot", description: "Restore a snapshot by id after snapshotting the current state, making restore reversible.", inputSchema: OBJ({ id: ID }, ["id"]) },
+  { name: "restore_snapshot", description: "Restore a snapshot by id after snapshotting the current state, making restore reversible.", inputSchema: OBJ({ id: STABLE_ID }, ["id"]) },
   { name: "save_version", description: "Save the current document as a new library version, or overwrite the active entry with overwrite:true.", inputSchema: OBJ({ title: STRING, overwrite: { type: "boolean" } }) },
   { name: "list_versions", description: "List saved document-library versions, newest first.", inputSchema: OBJ() },
-  { name: "open_version", description: "Save the current entry and open a saved library version. The current live document is safety-snapshotted first.", inputSchema: OBJ({ id: ID }, ["id"]) },
+  { name: "open_version", description: "Save the current entry and open a saved library version. The current live document is safety-snapshotted first.", inputSchema: OBJ({ id: STABLE_ID }, ["id"]) },
   {
     name: "get_2d_preview",
     description: "Render exact resolved depth bands to a PNG. Repeats default to the engraving's preview settings.",

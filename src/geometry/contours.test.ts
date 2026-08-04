@@ -86,7 +86,6 @@ describe("relief mesh", () => {
     document.wrapX = false;
     document.wrapY = false;
     document.shapes.push({
-      id: "circle",
       type: "ellipse",
       level: 1,
       transform: IDENTITY_MATRIX,
@@ -301,14 +300,14 @@ describe("relief mesh", () => {
 });
 
 function rectangle(
-  id: string,
+  _id: string,
   level: number,
   x: number,
   y: number,
   width: number,
   height: number,
 ): Extract<EngravingShape, { type: "rectangle" }> {
-  return { id, type: "rectangle", level, transform: IDENTITY_MATRIX, holes: [], x, y, width, height };
+  return { type: "rectangle", level, transform: IDENTITY_MATRIX, holes: [], x, y, width, height };
 }
 
 function mayanRectangles(): EngravingShape[] {
@@ -337,8 +336,7 @@ function mayanRectangles(): EngravingShape[] {
     [2, 6, 3, 1, 1.9999999999999996, 1, 10.000000000000004, 4],
     [0, 12, 20, 1, 1, 1, 0, 0],
   ];
-  return specs.map(([x, y, width, height, scaleX, scaleY, offsetX, offsetY], index) => ({
-    id: `mayan-${index}`,
+  return specs.map(([x, y, width, height, scaleX, scaleY, offsetX, offsetY]) => ({
     type: "rectangle",
     level: 1,
     transform: [scaleX, 0, 0, scaleY, offsetX, offsetY],

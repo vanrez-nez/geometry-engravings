@@ -115,8 +115,8 @@ export class EngravingPreview {
     this.animate();
   }
 
-  setDocument(document: EngravingDocumentV1): void {
-    this.documentId = document.id;
+  setDocument(document: EngravingDocumentV1, engravingIndex = 0): void {
+    this.documentId = String(engravingIndex);
     this.engravingDepth = Math.max(0.0001, document.preview.engravingDepth);
     this.wireframeEnabled = document.preview.wireframe;
     if (this.wireframe) this.wireframe.visible = this.wireframeEnabled;
@@ -128,7 +128,6 @@ export class EngravingPreview {
     this.keyLight.shadow.needsUpdate = true;
 
     const geometrySignature = JSON.stringify({
-      id: document.id,
       width: document.width,
       height: document.height,
       levels: document.levels,

@@ -1,9 +1,10 @@
 import type {
   BezierNode,
+  CompactEngravingDocumentV4,
+  CompactEngravingV4,
   ClosedContour,
   EngravingDocumentV1,
-  EngravingDocumentV3,
-  EngravingProjectV2,
+  EngravingDocumentV4,
   EngravingShape,
   Matrix2D,
   Point,
@@ -15,10 +16,26 @@ export const STORAGE_KEY = "geometry-engravings:project:v2";
 export const LEGACY_STORAGE_KEY = "geometry-engravings:document:v1";
 export const DOCUMENT_LIBRARY_STORAGE_KEY = "geometry-engravings-document-library";
 
+type LegacyShape = EngravingShape & { id: string };
+type LegacyEngraving = Omit<EngravingDocumentV1, "shapes"> & {
+  version: 1;
+  id: string;
+  shapes: LegacyShape[];
+};
+type LegacyProjectV2 = {
+  version: 2;
+  activeEngravingId: string;
+  engravings: LegacyEngraving[];
+};
+type LegacyDocumentV3 = {
+  version: 3;
+  metadata: { title: string };
+  activeEngravingId: string;
+  engravings: LegacyEngraving[];
+};
+
 export function createDocument(name = "Engraving 1"): EngravingDocumentV1 {
   return {
-    version: 1,
-    id: createId(),
     name,
     width: 16,
     height: 16,
@@ -45,48 +62,43 @@ export function createDocument(name = "Engraving 1"): EngravingDocumentV1 {
   };
 }
 
-export function createProject(): EngravingProjectV2 {
+export function createEngravingDocument(title = "Untitled"): EngravingDocumentV4 {
   const engraving = createDocument();
   return {
-    version: 2,
-    activeEngravingId: engraving.id,
-    engravings: [engraving],
-  };
-}
-
-export function createEngravingDocument(title = "Untitled"): EngravingDocumentV3 {
-  const engraving = createDocument();
-  return {
-    version: 3,
+    version: 4,
     metadata: { title },
-    activeEngravingId: engraving.id,
+    activeEngravingIndex: 0,
     engravings: [engraving],
   };
 }
 
-export function cloneEngravingDocument(document: EngravingDocumentV3): EngravingDocumentV3 {
+export function cloneEngravingDocument(document: EngravingDocumentV4): EngravingDocumentV4 {
   return structuredClone(document);
 }
 
-export function activeEngraving(document: EngravingDocumentV3): EngravingDocumentV1 {
-  return document.engravings.find((engraving) => engraving.id === document.activeEngravingId)
-    ?? document.engravings[0]!;
+export function activeEngraving(document: EngravingDocumentV4): EngravingDocumentV1 {
+  return document.engravings[document.activeEngravingIndex] ?? document.engravings[0]!;
 }
 
-export function clampEngravingDocument(document: EngravingDocumentV3): EngravingDocumentV3 {
-  document.version = 3;
+export function clampEngravingDocument(document: EngravingDocumentV4): EngravingDocumentV4 {
+  const looseDocument = document as unknown as Record<string, unknown>;
+  delete looseDocument.id;
+  delete looseDocument.activeEngravingId;
+  document.version = 4;
   document.metadata = {
     title: typeof document.metadata?.title === "string" && document.metadata.title.trim()
       ? document.metadata.title.trim().slice(0, 50)
       : "Untitled",
   };
-  const project = clampProject({
-    version: 2,
-    activeEngravingId: document.activeEngravingId,
-    engravings: document.engravings,
-  });
-  document.activeEngravingId = project.activeEngravingId;
-  document.engravings = project.engravings;
+  document.engravings = Array.isArray(document.engravings)
+    ? document.engravings.map((engraving) => clampDocument(engraving))
+    : [];
+  if (document.engravings.length === 0) document.engravings.push(createDocument());
+  document.activeEngravingIndex = clampInteger(
+    document.activeEngravingIndex,
+    0,
+    document.engravings.length - 1,
+  );
   return document;
 }
 
@@ -94,16 +106,15 @@ export function cloneDocument(document: EngravingDocumentV1): EngravingDocumentV
   return structuredClone(document);
 }
 
-export function cloneProject(project: EngravingProjectV2): EngravingProjectV2 {
-  return structuredClone(project);
-}
-
-export function createId(): string {
-  return globalThis.crypto?.randomUUID?.() ?? `shape-${Date.now()}-${Math.random()}`;
+export function createStableId(): string {
+  return globalThis.crypto?.randomUUID?.() ?? `id-${Date.now()}-${Math.random()}`;
 }
 
 export function clampDocument(document: EngravingDocumentV1): EngravingDocumentV1 {
-  document.id = typeof document.id === "string" && document.id ? document.id : createId();
+  const looseDocument = document as unknown as Record<string, unknown>;
+  delete looseDocument.id;
+  delete looseDocument.version;
+  const defaults = createDocument(document.name);
   document.name = typeof document.name === "string" && document.name.trim()
     ? document.name.trim().slice(0, 80)
     : "Untitled engraving";
@@ -113,6 +124,13 @@ export function clampDocument(document: EngravingDocumentV1): EngravingDocumentV
   document.activeLevel = clampInteger(document.activeLevel ?? 1, 1, document.levels - 1);
   document.showGrid = document.showGrid !== false;
   document.invert = document.invert === true;
+  document.preview = { ...defaults.preview, ...(document.preview ?? {}), lightPosition: {
+    ...defaults.preview.lightPosition,
+    ...(document.preview?.lightPosition ?? {}),
+  } };
+  document.shapes = Array.isArray(document.shapes) ? document.shapes : [];
+  document.wrapX = document.wrapX !== false;
+  document.wrapY = document.wrapY !== false;
   document.preview.repeatX = clampInteger(document.preview.repeatX, 1, 8);
   document.preview.repeatY = clampInteger(document.preview.repeatY, 1, 8);
   document.preview.engravingDepth = clampNumber(
@@ -144,28 +162,22 @@ export function clampDocument(document: EngravingDocumentV1): EngravingDocumentV
     document.preview.lightPosition.z = 0.01;
   }
   for (const shape of document.shapes) {
+    delete (shape as unknown as Record<string, unknown>).id;
     snapShapeToGrid(shape);
     shape.level = clampInteger(shape.level, 1, document.levels - 1);
   }
   return document;
 }
 
-export function clampProject(project: EngravingProjectV2): EngravingProjectV2 {
-  project.version = 2;
-  project.engravings = Array.isArray(project.engravings)
-    ? project.engravings.map((engraving) => clampDocument(engraving))
-    : [];
-  if (project.engravings.length === 0) project.engravings.push(createDocument());
-
-  const seenIds = new Set<string>();
-  for (const engraving of project.engravings) {
-    if (seenIds.has(engraving.id)) engraving.id = createId();
-    seenIds.add(engraving.id);
-  }
-  if (!project.engravings.some((engraving) => engraving.id === project.activeEngravingId)) {
-    project.activeEngravingId = project.engravings[0]!.id;
-  }
-  return project;
+function stripLegacyEngraving(engraving: LegacyEngraving): EngravingDocumentV1 {
+  const { id: _id, version: _version, shapes, ...rest } = engraving;
+  return {
+    ...rest,
+    shapes: shapes.map((shape) => {
+      const { id: _shapeId, ...next } = shape;
+      return next;
+    }),
+  };
 }
 
 export function remapLevels(
@@ -419,97 +431,291 @@ export function makeContour(points: Point[]): ClosedContour {
   };
 }
 
-export function isDocument(value: unknown): value is EngravingDocumentV1 {
+export function isDocument(value: unknown): value is LegacyEngraving {
   if (!value || typeof value !== "object") return false;
-  const candidate = value as Partial<EngravingDocumentV1>;
-  return (
-    candidate.version === 1 &&
-    Number.isFinite(candidate.width) &&
-    Number.isFinite(candidate.height) &&
-    Number.isFinite(candidate.levels) &&
-    typeof candidate.wrapX === "boolean" &&
-    typeof candidate.wrapY === "boolean" &&
-    Array.isArray(candidate.shapes) &&
-    candidate.shapes.every(isShape) &&
-    !!candidate.preview &&
-    typeof candidate.preview === "object" &&
-    Number.isFinite(candidate.preview.repeatX) &&
-    Number.isFinite(candidate.preview.repeatY) &&
-    Number.isFinite(candidate.preview.engravingDepth) &&
-    Number.isFinite(candidate.preview.slabThickness) &&
-    Number.isFinite(candidate.preview.curveTolerance)
-  );
+  const candidate = value as Partial<LegacyEngraving>;
+  return candidate.version === 1
+    && typeof candidate.id === "string"
+    && typeof candidate.name === "string"
+    && Number.isFinite(candidate.width)
+    && Number.isFinite(candidate.height)
+    && Number.isFinite(candidate.levels)
+    && Array.isArray(candidate.shapes)
+    && candidate.shapes.every(isShape)
+    && !!candidate.preview
+    && typeof candidate.preview === "object"
+    && Number.isFinite(candidate.preview.repeatX)
+    && Number.isFinite(candidate.preview.repeatY)
+    && Number.isFinite(candidate.preview.engravingDepth)
+    && Number.isFinite(candidate.preview.slabThickness)
+    && Number.isFinite(candidate.preview.curveTolerance);
 }
 
 export function parseDocument(json: string): EngravingDocumentV1 {
-  const value: unknown = JSON.parse(json);
-  if (!isDocument(value)) {
-    throw new Error("This file is not a geometry-engravings v1 project.");
-  }
-  return clampDocument(cloneDocument(value));
+  return activeEngraving(parseEngravingDocument(json));
 }
 
-export function isProject(value: unknown): value is EngravingProjectV2 {
+export function isProject(value: unknown): value is LegacyProjectV2 {
   if (!value || typeof value !== "object") return false;
-  const candidate = value as Partial<EngravingProjectV2>;
+  const candidate = value as Partial<LegacyProjectV2>;
   return candidate.version === 2
     && typeof candidate.activeEngravingId === "string"
     && Array.isArray(candidate.engravings)
     && candidate.engravings.every(isDocument);
 }
 
-export function parseProject(json: string): EngravingProjectV2 {
-  const value: unknown = JSON.parse(json);
-  if (isProject(value)) return clampProject(cloneProject(value));
-  if (isDocument(value)) {
-    const engraving = clampDocument(cloneDocument(value));
-    return {
-      version: 2,
-      activeEngravingId: engraving.id,
-      engravings: [engraving],
-    };
-  }
-  throw new Error("This file is not a geometry-engravings project.");
-}
-
-export function parseEngravingDocument(json: string): EngravingDocumentV3 {
+export function parseEngravingDocument(json: string): EngravingDocumentV4 {
   return migrateEngravingDocument(JSON.parse(json) as unknown);
 }
 
-export function migrateEngravingDocument(value: unknown, fallbackTitle = "Untitled"): EngravingDocumentV3 {
-  if (isEngravingDocumentV3(value)) {
-    return clampEngravingDocument(cloneEngravingDocument(value));
+export function migrateEngravingDocument(value: unknown, fallbackTitle = "Untitled"): EngravingDocumentV4 {
+  if (isCompactEngravingDocumentV4(value)) return decodeCompactDocument(value, fallbackTitle);
+  if (isEngravingDocumentV4(value)) return clampEngravingDocument(cloneEngravingDocument(value));
+  if (isLegacyDocumentV3(value)) {
+    const activeIndex = value.engravings.findIndex((engraving) => engraving.id === value.activeEngravingId);
+    return clampEngravingDocument({
+      version: 4,
+      metadata: { title: value.metadata.title },
+      activeEngravingIndex: activeIndex < 0 ? 0 : activeIndex,
+      engravings: value.engravings.map(stripLegacyEngraving),
+    });
   }
   if (isProject(value)) {
-    const project = clampProject(cloneProject(value));
+    const activeIndex = value.engravings.findIndex((engraving) => engraving.id === value.activeEngravingId);
     return clampEngravingDocument({
-      version: 3,
+      version: 4,
       metadata: { title: fallbackTitle },
-      activeEngravingId: project.activeEngravingId,
-      engravings: project.engravings,
+      activeEngravingIndex: activeIndex < 0 ? 0 : activeIndex,
+      engravings: value.engravings.map(stripLegacyEngraving),
     });
   }
   if (isDocument(value)) {
-    const engraving = clampDocument(cloneDocument(value));
     return clampEngravingDocument({
-      version: 3,
+      version: 4,
       metadata: { title: fallbackTitle },
-      activeEngravingId: engraving.id,
-      engravings: [engraving],
+      activeEngravingIndex: 0,
+      engravings: [stripLegacyEngraving(value)],
+    });
+  }
+  if (isRuntimeEngraving(value)) {
+    return clampEngravingDocument({
+      version: 4,
+      metadata: { title: fallbackTitle },
+      activeEngravingIndex: 0,
+      engravings: [structuredClone(value)],
     });
   }
   throw new Error("This file is not a Geometry Engravings document.");
 }
 
-export function isEngravingDocumentV3(value: unknown): value is EngravingDocumentV3 {
+export function isEngravingDocumentV4(value: unknown): value is EngravingDocumentV4 {
   if (!value || typeof value !== "object") return false;
-  const candidate = value as Partial<EngravingDocumentV3>;
+  const candidate = value as Partial<EngravingDocumentV4>;
+  return candidate.version === 4
+    && !!candidate.metadata
+    && typeof candidate.metadata.title === "string"
+    && Number.isInteger(candidate.activeEngravingIndex)
+    && Array.isArray(candidate.engravings)
+    && candidate.engravings.every(isRuntimeEngraving);
+}
+
+function isLegacyDocumentV3(value: unknown): value is LegacyDocumentV3 {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as Partial<LegacyDocumentV3>;
   return candidate.version === 3
     && !!candidate.metadata
     && typeof candidate.metadata.title === "string"
     && typeof candidate.activeEngravingId === "string"
     && Array.isArray(candidate.engravings)
     && candidate.engravings.every(isDocument);
+}
+
+export function encodeCompactDocument(
+  source: EngravingDocumentV4,
+  options: { includeTitle?: boolean } = {},
+): CompactEngravingDocumentV4 {
+  const document = clampEngravingDocument(cloneEngravingDocument(source));
+  const compact: CompactEngravingDocumentV4 = {
+    v: 4,
+    e: document.engravings.map(encodeCompactEngraving),
+  };
+  if (options.includeTitle !== false) compact.t = document.metadata.title;
+  if (document.activeEngravingIndex !== 0) compact.a = document.activeEngravingIndex;
+  return compact;
+}
+
+export function decodeCompactDocument(
+  compact: CompactEngravingDocumentV4,
+  fallbackTitle = "Untitled",
+): EngravingDocumentV4 {
+  return clampEngravingDocument({
+    version: 4,
+    metadata: { title: compact.t ?? fallbackTitle },
+    activeEngravingIndex: compact.a ?? 0,
+    engravings: compact.e.map(decodeCompactEngraving),
+  });
+}
+
+export function isCompactEngravingDocumentV4(value: unknown): value is CompactEngravingDocumentV4 {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as Partial<CompactEngravingDocumentV4>;
+  return candidate.v === 4 && Array.isArray(candidate.e);
+}
+
+function encodeCompactEngraving(engraving: EngravingDocumentV1, index: number): CompactEngravingV4 {
+  const defaults = createDocument(`Engraving ${index + 1}`);
+  const compact: CompactEngravingV4 = { s: [engraving.width, engraving.height] };
+  if (engraving.name !== defaults.name) compact.n = engraving.name;
+  if (engraving.levels !== defaults.levels) compact.l = engraving.levels;
+  if (engraving.activeLevel !== defaults.activeLevel) compact.a = engraving.activeLevel;
+  const flags = Number(!engraving.showGrid)
+    | (Number(engraving.invert) << 1)
+    | (Number(!engraving.wrapX) << 2)
+    | (Number(!engraving.wrapY) << 3);
+  if (flags !== 0) compact.f = flags;
+  const preview: NonNullable<CompactEngravingV4["p"]> = {};
+  if (engraving.preview.repeatX !== defaults.preview.repeatX
+    || engraving.preview.repeatY !== defaults.preview.repeatY) {
+    preview.r = [engraving.preview.repeatX, engraving.preview.repeatY];
+  }
+  if (engraving.preview.engravingDepth !== defaults.preview.engravingDepth) preview.d = engraving.preview.engravingDepth;
+  if (engraving.preview.slabThickness !== defaults.preview.slabThickness) preview.s = engraving.preview.slabThickness;
+  if (engraving.preview.curveTolerance !== defaults.preview.curveTolerance) preview.c = engraving.preview.curveTolerance;
+  if (engraving.preview.wireframe) preview.w = 1;
+  const light = engraving.preview.lightPosition;
+  const defaultLight = defaults.preview.lightPosition;
+  if (light.x !== defaultLight.x || light.y !== defaultLight.y || light.z !== defaultLight.z) {
+    preview.l = [light.x, light.y, light.z];
+  }
+  if (Object.keys(preview).length > 0) compact.p = preview;
+  if (engraving.shapes.length > 0) compact.g = encodeCompactShapes(engraving.shapes);
+  return compact;
+}
+
+function decodeCompactEngraving(compact: CompactEngravingV4, index: number): EngravingDocumentV1 {
+  if (!Array.isArray(compact.s) || compact.s.length !== 2) throw new Error("Compact engraving size must contain width and height.");
+  const engraving = createDocument(`Engraving ${index + 1}`);
+  engraving.name = compact.n ?? engraving.name;
+  engraving.width = compact.s[0];
+  engraving.height = compact.s[1];
+  engraving.levels = compact.l ?? engraving.levels;
+  engraving.activeLevel = compact.a ?? engraving.activeLevel;
+  const flags = compact.f ?? 0;
+  engraving.showGrid = (flags & 1) === 0;
+  engraving.invert = (flags & 2) !== 0;
+  engraving.wrapX = (flags & 4) === 0;
+  engraving.wrapY = (flags & 8) === 0;
+  if (compact.p?.r) [engraving.preview.repeatX, engraving.preview.repeatY] = compact.p.r;
+  engraving.preview.engravingDepth = compact.p?.d ?? engraving.preview.engravingDepth;
+  engraving.preview.slabThickness = compact.p?.s ?? engraving.preview.slabThickness;
+  engraving.preview.curveTolerance = compact.p?.c ?? engraving.preview.curveTolerance;
+  engraving.preview.wireframe = compact.p?.w === 1;
+  if (compact.p?.l) {
+    engraving.preview.lightPosition = { x: compact.p.l[0], y: compact.p.l[1], z: compact.p.l[2] };
+  }
+  engraving.shapes = decodeCompactShapes(compact.g ?? []);
+  return clampDocument(engraving);
+}
+
+export function encodeCompactShapes(shapes: readonly EngravingShape[]): unknown[][] {
+  return shapes.map(encodeCompactShape);
+}
+
+export function decodeCompactShapes(values: readonly (readonly unknown[])[]): EngravingShape[] {
+  return values.map(decodeCompactShape);
+}
+
+function encodeCompactShape(shape: EngravingShape): unknown[] {
+  const transform = matrixIsIdentity(shape.transform) ? undefined : [...shape.transform];
+  const holes = shape.holes.length > 0 ? shape.holes.map(flattenContour) : undefined;
+  const appendOptional = (tuple: unknown[]) => {
+    if (holes) tuple.push(transform ?? null, holes);
+    else if (transform) tuple.push(transform);
+    return tuple;
+  };
+  if (shape.type === "rectangle") return appendOptional([0, shape.level, shape.x, shape.y, shape.width, shape.height]);
+  if (shape.type === "ellipse") return appendOptional([1, shape.level, shape.cx, shape.cy, shape.rx, shape.ry]);
+  if (shape.type === "polygon") return appendOptional([2, shape.level, shape.points.flat()]);
+  return appendOptional([3, shape.level, flattenContour(shape.contour)]);
+}
+
+function decodeCompactShape(value: readonly unknown[]): EngravingShape {
+  if (!Array.isArray(value) || !Number.isInteger(value[0]) || !Number.isFinite(value[1])) {
+    throw new Error("Invalid compact shape tuple.");
+  }
+  const type = value[0];
+  const level = Number(value[1]);
+  const geometryEnd = type === 0 || type === 1 ? 6 : 3;
+  const transform = decodeMatrix(value[geometryEnd]);
+  const holes = decodeCompactHoles(value[geometryEnd + 1]);
+  if (type === 0) {
+    return { type: "rectangle", level, transform, holes, x: finite(value[2]), y: finite(value[3]), width: finite(value[4]), height: finite(value[5]) };
+  }
+  if (type === 1) {
+    return { type: "ellipse", level, transform, holes, cx: finite(value[2]), cy: finite(value[3]), rx: finite(value[4]), ry: finite(value[5]) };
+  }
+  if (type === 2) {
+    return { type: "polygon", level, transform, holes, points: decodeFlatPoints(value[2]) };
+  }
+  if (type === 3) {
+    return { type: "path", level, transform, holes, contour: decodeFlatContour(value[2]) };
+  }
+  throw new Error(`Unknown compact shape type ${String(type)}.`);
+}
+
+function flattenContour(contour: ClosedContour): number[] {
+  return contour.nodes.flatMap((node) => [
+    node.point[0], node.point[1], node.in[0], node.in[1], node.out[0], node.out[1],
+  ]);
+}
+
+function decodeFlatContour(value: unknown): ClosedContour {
+  if (!Array.isArray(value) || value.length < 18 || value.length % 6 !== 0 || !value.every(Number.isFinite)) {
+    throw new Error("Invalid compact contour.");
+  }
+  const numbers = value as number[];
+  const nodes: BezierNode[] = [];
+  for (let index = 0; index < numbers.length; index += 6) {
+    nodes.push({
+      point: [numbers[index]!, numbers[index + 1]!],
+      in: [numbers[index + 2]!, numbers[index + 3]!],
+      out: [numbers[index + 4]!, numbers[index + 5]!],
+    });
+  }
+  return { nodes };
+}
+
+function decodeFlatPoints(value: unknown): Point[] {
+  if (!Array.isArray(value) || value.length < 6 || value.length % 2 !== 0 || !value.every(Number.isFinite)) {
+    throw new Error("Invalid compact point list.");
+  }
+  const numbers = value as number[];
+  const points: Point[] = [];
+  for (let index = 0; index < numbers.length; index += 2) points.push([numbers[index]!, numbers[index + 1]!]);
+  return points;
+}
+
+function decodeCompactHoles(value: unknown): ClosedContour[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new Error("Invalid compact holes.");
+  return value.map(decodeFlatContour);
+}
+
+function decodeMatrix(value: unknown): Matrix2D {
+  if (value === undefined || value === null) return IDENTITY_MATRIX;
+  if (!Array.isArray(value) || value.length !== 6 || !value.every(Number.isFinite)) {
+    throw new Error("Invalid compact transform.");
+  }
+  return value as unknown as Matrix2D;
+}
+
+function matrixIsIdentity(matrix: Matrix2D): boolean {
+  return matrix.every((value, index) => value === IDENTITY_MATRIX[index]);
+}
+
+function finite(value: unknown): number {
+  if (!Number.isFinite(value)) throw new Error("Compact geometry contains a non-finite number.");
+  return Number(value);
 }
 
 function clampInteger(value: number, minimum: number, maximum: number): number {
@@ -524,8 +730,7 @@ function clampNumber(value: number, minimum: number, maximum: number): number {
 export function isShape(value: unknown): value is EngravingShape {
   if (!value || typeof value !== "object") return false;
   const shape = value as Partial<EngravingShape>;
-  const common = typeof shape.id === "string"
-    && Number.isFinite(shape.level)
+  const common = Number.isFinite(shape.level)
     && Array.isArray(shape.transform)
     && shape.transform.length === 6
     && shape.transform.every(Number.isFinite)
@@ -543,6 +748,29 @@ export function isShape(value: unknown): value is EngravingShape {
   if (shape.type === "polygon") return Array.isArray(shape.points) && shape.points.length >= 3 && shape.points.every(isPoint);
   if (shape.type === "path") return isContour(shape.contour);
   return false;
+}
+
+function isRuntimeEngraving(value: unknown): value is EngravingDocumentV1 {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as Partial<EngravingDocumentV1>;
+  return typeof candidate.name === "string"
+    && Number.isFinite(candidate.width)
+    && Number.isFinite(candidate.height)
+    && Number.isFinite(candidate.levels)
+    && Number.isFinite(candidate.activeLevel)
+    && typeof candidate.showGrid === "boolean"
+    && typeof candidate.invert === "boolean"
+    && typeof candidate.wrapX === "boolean"
+    && typeof candidate.wrapY === "boolean"
+    && Array.isArray(candidate.shapes)
+    && candidate.shapes.every(isShape)
+    && !!candidate.preview
+    && typeof candidate.preview === "object"
+    && Number.isFinite(candidate.preview.repeatX)
+    && Number.isFinite(candidate.preview.repeatY)
+    && Number.isFinite(candidate.preview.engravingDepth)
+    && Number.isFinite(candidate.preview.slabThickness)
+    && Number.isFinite(candidate.preview.curveTolerance);
 }
 
 function isContour(value: unknown): value is ClosedContour {

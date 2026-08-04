@@ -6,9 +6,9 @@ import { applyPencilStroke, pencilLineCells, traceMaximalRectangles } from "./pe
 describe("pencil rectangle tracing", () => {
   it("paints one cell as one selectable rectangle", () => {
     const engraving = createDocument();
-    const result = applyPencilStroke(engraving, [{ x: 2, y: 3 }], "paint", idFactory);
-    expect(result).toEqual({ changed: true, selectedIds: ["pencil:2,3,1,1"] });
-    expect(engraving.shapes).toEqual([rectangle("pencil:2,3,1,1", 2, 3, 1, 1)]);
+    const result = applyPencilStroke(engraving, [{ x: 2, y: 3 }], "paint");
+    expect(result).toEqual({ changed: true, selectedIndices: [0] });
+    expect(engraving.shapes).toEqual([rectangle(2, 3, 1, 1)]);
   });
 
   it("covers fast diagonal drags without disconnected gaps", () => {
@@ -27,55 +27,53 @@ describe("pencil rectangle tracing", () => {
     ]);
   });
 
-  it("merges touched rectangles while preserving unrelated ids", () => {
+  it("merges touched rectangles while preserving unrelated shapes", () => {
     const engraving = createDocument();
     engraving.shapes.push(
-      rectangle("left", 0, 0, 2, 2),
-      rectangle("far", 10, 10, 2, 2),
+      rectangle(0, 0, 2, 2),
+      rectangle(10, 10, 2, 2),
     );
-    const result = applyPencilStroke(engraving, [{ x: 2, y: 0 }, { x: 2, y: 1 }], "paint", idFactory);
-    expect(result.selectedIds).toEqual(["pencil:0,0,3,2"]);
-    expect(engraving.shapes.map((shape) => shape.id)).toEqual(["pencil:0,0,3,2", "far"]);
+    const result = applyPencilStroke(engraving, [{ x: 2, y: 0 }, { x: 2, y: 1 }], "paint");
+    expect(result.selectedIndices).toEqual([0]);
+    expect(engraving.shapes).toEqual([rectangle(0, 0, 3, 2), rectangle(10, 10, 2, 2)]);
   });
 
   it("splits an erased rectangle and selects all surviving rectangles", () => {
     const engraving = createDocument();
-    engraving.shapes.push(rectangle("block", 0, 0, 3, 3));
-    const result = applyPencilStroke(engraving, [{ x: 1, y: 1 }], "erase", idFactory);
-    expect(result.selectedIds).toEqual([
-      "pencil:0,0,3,1",
-      "pencil:0,1,1,2",
-      "pencil:2,1,1,2",
-      "pencil:1,2,1,1",
-    ]);
+    engraving.shapes.push(rectangle(0, 0, 3, 3));
+    const result = applyPencilStroke(engraving, [{ x: 1, y: 1 }], "erase");
+    expect(result.selectedIndices).toEqual([0, 1, 2, 3]);
     expect(engraving.shapes.every((shape) => shape.type === "rectangle")).toBe(true);
+  });
+
+  it("reports replacement indices when editing the last shape", () => {
+    const engraving = createDocument();
+    engraving.shapes.push(rectangle(10, 10, 1, 1), rectangle(0, 0, 3, 3));
+    const result = applyPencilStroke(engraving, [{ x: 1, y: 1 }], "erase");
+    expect(result.selectedIndices).toEqual([1, 2, 3, 4]);
   });
 
   it("edits only compatible rectangles at the active depth", () => {
     const engraving = createDocument();
     engraving.levels = 3;
     engraving.activeLevel = 1;
-    const deeper = { ...rectangle("deep", 0, 0, 2, 2), level: 2 };
-    const rotated = { ...rectangle("rotated", 4, 4, 2, 2), transform: [0, 1, -1, 0, 10, 0] as const };
-    const polygon: EngravingShape = { id: "poly", type: "polygon", level: 1, transform: IDENTITY_MATRIX, holes: [], points: [[0, 0], [2, 0], [0, 2]] };
+    const deeper = { ...rectangle(0, 0, 2, 2), level: 2 };
+    const rotated = { ...rectangle(4, 4, 2, 2), transform: [0, 1, -1, 0, 10, 0] as const };
+    const polygon: EngravingShape = { type: "polygon", level: 1, transform: IDENTITY_MATRIX, holes: [], points: [[0, 0], [2, 0], [0, 2]] };
     engraving.shapes.push(deeper, rotated, polygon);
-    applyPencilStroke(engraving, [{ x: 0, y: 0 }], "erase", idFactory);
-    expect(engraving.shapes.map((shape) => shape.id)).toEqual(["deep", "rotated", "poly"]);
+    applyPencilStroke(engraving, [{ x: 0, y: 0 }], "erase");
+    expect(engraving.shapes).toEqual([deeper, rotated, polygon]);
   });
 
   it("clips cells to the base tile", () => {
     const engraving = createDocument();
     engraving.width = 2;
     engraving.height = 2;
-    applyPencilStroke(engraving, [{ x: -1, y: 0 }, { x: 1, y: 1 }, { x: 2, y: 1 }], "paint", idFactory);
-    expect(engraving.shapes).toEqual([rectangle("pencil:1,1,1,1", 1, 1, 1, 1)]);
+    applyPencilStroke(engraving, [{ x: -1, y: 0 }, { x: 1, y: 1 }, { x: 2, y: 1 }], "paint");
+    expect(engraving.shapes).toEqual([rectangle(1, 1, 1, 1)]);
   });
 });
 
-function idFactory(rectangle: { x: number; y: number; width: number; height: number }): string {
-  return `pencil:${rectangle.x},${rectangle.y},${rectangle.width},${rectangle.height}`;
-}
-
-function rectangle(id: string, x: number, y: number, width: number, height: number): EngravingShape {
-  return { id, type: "rectangle", level: 1, transform: IDENTITY_MATRIX, holes: [], x, y, width, height };
+function rectangle(x: number, y: number, width: number, height: number): EngravingShape {
+  return { type: "rectangle", level: 1, transform: IDENTITY_MATRIX, holes: [], x, y, width, height };
 }

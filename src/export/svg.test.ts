@@ -9,7 +9,6 @@ describe("resolved SVG export", () => {
     document.height = 7;
     document.levels = 3;
     document.shapes.push({
-      id: "middle",
       type: "ellipse",
       level: 1,
       transform: IDENTITY_MATRIX,
@@ -30,7 +29,6 @@ describe("resolved SVG export", () => {
     const document = createDocument();
     document.invert = true;
     document.shapes.push({
-      id: "cut",
       type: "rectangle",
       level: 1,
       transform: IDENTITY_MATRIX,

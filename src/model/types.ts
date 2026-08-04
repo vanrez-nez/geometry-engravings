@@ -12,7 +12,6 @@ export interface ClosedContour {
 }
 
 interface ShapeBase {
-  id: string;
   level: number;
   transform: Matrix2D;
   holes: ClosedContour[];
@@ -64,9 +63,7 @@ export interface PreviewSettings {
   };
 }
 
-export interface EngravingDocumentV1 {
-  version: 1;
-  id: string;
+export interface Engraving {
   name: string;
   width: number;
   height: number;
@@ -80,21 +77,45 @@ export interface EngravingDocumentV1 {
   preview: PreviewSettings;
 }
 
-export interface EngravingProjectV2 {
-  version: 2;
-  activeEngravingId: string;
-  engravings: EngravingDocumentV1[];
-}
-
-export type EngravingV1 = EngravingDocumentV1;
-
-export interface EngravingDocumentV3 {
-  version: 3;
+export interface EngravingDocumentV4 {
+  version: 4;
   metadata: {
     title: string;
   };
-  activeEngravingId: string;
-  engravings: EngravingV1[];
+  activeEngravingIndex: number;
+  engravings: Engraving[];
+}
+
+// Compatibility aliases keep geometry modules focused on engraving behavior while the
+// persisted/document boundary moves to v4.
+export type EngravingDocumentV1 = Engraving;
+export type EngravingV1 = Engraving;
+
+export type CompactContourV4 = number[];
+export type CompactShapeV4 = readonly unknown[];
+
+export interface CompactEngravingV4 {
+  n?: string;
+  s: [number, number];
+  l?: number;
+  a?: number;
+  f?: number;
+  p?: {
+    r?: [number, number];
+    d?: number;
+    s?: number;
+    c?: number;
+    w?: 1;
+    l?: [number, number, number];
+  };
+  g?: CompactShapeV4[];
+}
+
+export interface CompactEngravingDocumentV4 {
+  v: 4;
+  t?: string;
+  a?: number;
+  e: CompactEngravingV4[];
 }
 
 export type EditorTool =

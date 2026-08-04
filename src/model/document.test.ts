@@ -4,11 +4,11 @@ import {
   clampDocument,
   createDocument,
   createEngravingDocument,
-  createProject,
   depthGray,
+  encodeCompactDocument,
+  makeContour,
   parseDocument,
   parseEngravingDocument,
-  parseProject,
   remapLevels,
   shapeUsesSnappedUnits,
 } from "./document";
@@ -27,7 +27,6 @@ describe("engraving document", () => {
     const document = createDocument();
     document.levels = 3;
     document.shapes.push({
-      id: "middle",
       type: "rectangle",
       level: 1,
       transform: [1, 0, 0, 1, 0, 0],
@@ -45,7 +44,6 @@ describe("engraving document", () => {
   it("normalizes fractional primitive placement onto the integer grid", () => {
     const document = createDocument();
     document.shapes.push({
-      id: "fractional",
       type: "rectangle",
       level: 1,
       transform: [1, 0, 0, 1, 0, 0],
@@ -70,7 +68,6 @@ describe("engraving document", () => {
   it("bakes transformed polygon anchors and handles onto integer units", () => {
     const document = createDocument();
     document.shapes.push({
-      id: "polygon",
       type: "polygon",
       level: 1,
       transform: [1, 0, 0, 1, 0.4, 0.6],
@@ -88,7 +85,7 @@ describe("engraving document", () => {
   });
 
   it("rejects unrelated JSON and clamps imported settings", () => {
-    expect(() => parseDocument('{"hello":"world"}')).toThrow(/not a geometry-engravings/);
+    expect(() => parseDocument('{"hello":"world"}')).toThrow(/not a Geometry Engravings/i);
     const document = createDocument();
     document.levels = 99;
     document.preview.repeatX = 100;
@@ -98,7 +95,9 @@ describe("engraving document", () => {
   });
 
   it("adds current preview defaults to older v1 projects", () => {
-    const legacy = createDocument() as unknown as { showGrid?: boolean; invert?: boolean; preview: Record<string, unknown> };
+    const legacy = {
+      ...createDocument(), id: "legacy", version: 1,
+    } as unknown as { showGrid?: boolean; invert?: boolean; preview: Record<string, unknown> };
     delete legacy.showGrid;
     delete legacy.invert;
     delete legacy.preview.wireframe;
@@ -110,28 +109,11 @@ describe("engraving document", () => {
     expect(parsed.invert).toBe(false);
   });
 
-  it("migrates a legacy single engraving into a v2 project", () => {
-    const legacy = createDocument("Legacy tile");
-    legacy.width = 24;
-    const project = parseProject(JSON.stringify(legacy));
-    expect(project.version).toBe(2);
-    expect(project.engravings).toHaveLength(1);
-    expect(project.engravings[0]?.name).toBe("Legacy tile");
-    expect(project.engravings[0]?.width).toBe(24);
-    expect(project.activeEngravingId).toBe(project.engravings[0]?.id);
-  });
-
-  it("creates projects with a stable active engraving", () => {
-    const project = createProject();
-    expect(project.engravings).toHaveLength(1);
-    expect(project.activeEngravingId).toBe(project.engravings[0]?.id);
-  });
-
-  it("round-trips named multi-engraving v3 documents", () => {
+  it("round-trips named multi-engraving v4 documents", () => {
     const document = createEngravingDocument("Border collection");
     document.engravings.push(createDocument("Second tile"));
     const parsed = parseEngravingDocument(JSON.stringify(document));
-    expect(parsed.version).toBe(3);
+    expect(parsed.version).toBe(4);
     expect(parsed.metadata.title).toBe("Border collection");
     expect(parsed.engravings.map((engraving) => engraving.name)).toEqual([
       "Engraving 1",
@@ -139,10 +121,49 @@ describe("engraving document", () => {
     ]);
   });
 
-  it("migrates v2 projects into named v3 documents", () => {
-    const parsed = parseEngravingDocument(JSON.stringify(createProject()));
-    expect(parsed.version).toBe(3);
+  it("migrates v2 projects into named v4 documents", () => {
+    const parsed = parseEngravingDocument(JSON.stringify(legacyProject()));
+    expect(parsed.version).toBe(4);
     expect(parsed.metadata.title).toBe("Untitled");
     expect(parsed.engravings).toHaveLength(1);
   });
+
+  it("round-trips the compact v4 codec without runtime ids or default metadata", () => {
+    const document = createEngravingDocument("Compact");
+    document.engravings[0]!.shapes.push({
+      type: "rectangle", level: 1, transform: [1, 0, 0, 1, 0, 0], holes: [],
+      x: 1, y: 2, width: 3, height: 4,
+    });
+    const compact = encodeCompactDocument(document);
+    expect(compact).toEqual({ v: 4, t: "Compact", e: [{ s: [16, 16], g: [[0, 1, 1, 2, 3, 4]] }] });
+    expect(parseEngravingDocument(JSON.stringify(compact))).toEqual(document);
+    expect(JSON.stringify(compact)).not.toMatch(/\"id\"|metadata|activeEngravingIndex|transform|holes/);
+  });
+
+  it("round-trips every compact shape tuple and non-default engraving setting", () => {
+    const document = createEngravingDocument("All shapes");
+    const engraving = document.engravings[0]!;
+    engraving.name = "Relief";
+    engraving.levels = 5;
+    engraving.activeLevel = 3;
+    engraving.showGrid = false;
+    engraving.invert = true;
+    engraving.wrapX = false;
+    engraving.preview.repeatX = 2;
+    engraving.preview.engravingDepth = 0.75;
+    const hole = makeContour([[1, 1], [2, 1], [1, 2]]);
+    engraving.shapes = [
+      { type: "rectangle", level: 1, transform: [1, 0, 0, 1, 2, 3], holes: [hole], x: 0, y: 0, width: 4, height: 4 },
+      { type: "ellipse", level: 2, transform: [1, 0, 0, 1, 0, 0], holes: [], cx: 8, cy: 8, rx: 2, ry: 3 },
+      { type: "polygon", level: 3, transform: [1, 0, 0, 1, 0, 0], holes: [], points: [[0, 0], [4, 0], [0, 4]] },
+      { type: "path", level: 4, transform: [1, 0, 0, 1, 0, 0], holes: [], contour: makeContour([[5, 5], [9, 5], [5, 9]]) },
+    ];
+    const parsed = parseEngravingDocument(JSON.stringify(encodeCompactDocument(document)));
+    expect(parsed).toEqual(document);
+  });
 });
+
+function legacyProject() {
+  const engraving = { ...createDocument(), version: 1 as const, id: "legacy-engraving", shapes: [] };
+  return { version: 2 as const, activeEngravingId: engraving.id, engravings: [engraving] };
+}

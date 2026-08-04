@@ -1,12 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { createEngravingDocument } from "@/model/document";
+
+import { createDocument, createEngravingDocument } from "@/model/document";
 import { openDocument, renameActiveDocument } from "./document-actions";
 import { useWorkspaceStore } from "./app";
-import { useDocumentLibraryStore, type DocumentEntry } from "./document-library";
+import { encodePersistedLibrary, hydratePersistedLibrary, useDocumentLibraryStore, type DocumentEntry } from "./document-library";
 
-function entry(id: string, title: string, updatedAt: number): DocumentEntry {
-  return { id, title, updatedAt, document: createEngravingDocument(title) };
-}
+type LibraryState = ReturnType<typeof useDocumentLibraryStore.getState>;
 
 describe("document library", () => {
   beforeEach(() => {
@@ -43,4 +42,55 @@ describe("document library", () => {
     expect(fallback?.title).toBe("Untitled");
     expect(Object.values(useDocumentLibraryStore.getState().documents)).toHaveLength(1);
   });
+
+  it("persists stable library ids around compact title-free v4 documents", () => {
+    const document = createEngravingDocument("Saved title");
+    document.engravings[0]!.shapes.push({
+      type: "rectangle", level: 1, transform: [1, 0, 0, 1, 0, 0], holes: [],
+      x: 1, y: 2, width: 3, height: 4,
+    });
+    const state: LibraryState = {
+      ...useDocumentLibraryStore.getState(),
+      activeId: "stable-library-id",
+      documents: {
+        "stable-library-id": {
+          id: "stable-library-id", title: "Saved title", updatedAt: 123, document,
+        },
+      },
+    };
+    const persisted = encodePersistedLibrary(state);
+    expect(persisted).toEqual({
+      activeId: "stable-library-id",
+      documents: [[
+        "stable-library-id", "Saved title", 123,
+        { v: 4, e: [{ s: [16, 16], g: [[0, 1, 1, 2, 3, 4]] }] },
+      ]],
+    });
+  });
+
+  it("hydrates legacy object entries as id-free v4 runtime documents", () => {
+    const hydrated = hydratePersistedLibrary({
+      activeId: "legacy-library-id",
+      documents: {
+        "legacy-library-id": {
+          id: "legacy-library-id",
+          title: "Legacy",
+          updatedAt: 42,
+          document: legacyProject(),
+        },
+      },
+    });
+    expect(hydrated.activeId).toBe("legacy-library-id");
+    expect(hydrated.documents["legacy-library-id"]?.document.version).toBe(4);
+    expect(JSON.stringify(hydrated.documents["legacy-library-id"]?.document)).not.toMatch(/activeEngravingId|\"id\"/);
+  });
 });
+
+function entry(id: string, title: string, updatedAt: number): DocumentEntry {
+  return { id, title, updatedAt, document: createEngravingDocument(title) };
+}
+
+function legacyProject() {
+  const engraving = { ...createDocument(), version: 1 as const, id: "legacy-engraving", shapes: [] };
+  return { version: 2 as const, activeEngravingId: engraving.id, engravings: [engraving] };
+}

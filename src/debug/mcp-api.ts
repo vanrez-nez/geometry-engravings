@@ -4,7 +4,8 @@ import {
   clampDocument,
   cloneEngravingDocument,
   createDocument,
-  createId,
+  createStableId,
+  encodeCompactDocument,
   IDENTITY_MATRIX,
   isShape,
   migrateEngravingDocument,
@@ -13,7 +14,7 @@ import {
 } from "@/model/document";
 import type {
   EngravingDocumentV1,
-  EngravingDocumentV3,
+  EngravingDocumentV4,
   EngravingShape,
   PreviewSettings,
 } from "@/model/types";
@@ -23,7 +24,8 @@ import { openDocument } from "@/store/document-actions";
 import { useDocumentLibraryStore, listDocuments } from "@/store/document-library";
 import { useWorkspaceStore } from "@/store/app";
 
-const SNAPSHOT_STORAGE_KEY = "geometry-engravings:mcp:snapshots:v1";
+const SNAPSHOT_STORAGE_KEY = "geometry-engravings:mcp:snapshots:v2";
+const LEGACY_SNAPSHOT_STORAGE_KEY = "geometry-engravings:mcp:snapshots:v1";
 const SNAPSHOT_CAP = 30;
 const SNAPSHOT_PERSIST = 10;
 const MAX_IMAGE_DIMENSION = 2048;
@@ -36,7 +38,7 @@ export interface McpImageResult {
 }
 
 export interface McpSnapshot {
-  document: EngravingDocumentV3;
+  document: EngravingDocumentV4;
   id: string;
   label: string;
   source: "auto" | "manual";
@@ -63,11 +65,11 @@ export interface McpApi {
 
 export function createMcpApi(deps: McpApiDeps): McpApi {
   const now = deps.now ?? Date.now;
-  const uuid = deps.uuid ?? createId;
+  const uuid = deps.uuid ?? createStableId;
   const storage = deps.storage ?? globalThis.localStorage;
   const snapshots = loadPersistedSnapshots(storage);
 
-  function currentDocument(): EngravingDocumentV3 {
+  function currentDocument(): EngravingDocumentV4 {
     return cloneEngravingDocument(useWorkspaceStore.getState().document);
   }
 
@@ -90,10 +92,10 @@ export function createMcpApi(deps: McpApiDeps): McpApi {
     return operation();
   }
 
-  function setFeedback(status: string, selectedIds: string[] = []): void {
+  function setFeedback(status: string, selectedIndices: number[] = []): void {
     const store = useWorkspaceStore.getState();
     store.setActiveTool("select");
-    store.setSelectedShapeIds(selectedIds);
+    store.setSelectedShapeIndices(selectedIndices);
     store.setEditorStatus(status);
   }
 
@@ -107,20 +109,19 @@ export function createMcpApi(deps: McpApiDeps): McpApi {
         activeTool: workspace.activeTool,
         activeVersionId: library.activeId,
         activeVersionTitle: library.activeId ? library.documents[library.activeId]?.title ?? null : null,
-        activeEngravingId: workspace.document.activeEngravingId,
+        activeEngravingIndex: workspace.document.activeEngravingIndex,
         canRedo: workspace.historyFuture.length > 0,
         canUndo: workspace.historyPast.length > 0,
         editorStatus: workspace.editorStatus,
-        selectedShapeIds: workspace.selectedShapeIds,
+        selectedShapeIndices: workspace.selectedShapeIndices,
       };
     },
 
     list_engravings: () => {
       const document = useWorkspaceStore.getState().document;
       return document.engravings.map((engraving, index) => ({
-        active: engraving.id === document.activeEngravingId,
+        active: index === document.activeEngravingIndex,
         height: engraving.height,
-        id: engraving.id,
         index,
         levels: engraving.levels,
         name: engraving.name,
@@ -129,17 +130,28 @@ export function createMcpApi(deps: McpApiDeps): McpApi {
       }));
     },
 
-    get_engraving: (params) => structuredClone(resolveEngraving(currentDocument(), optionalString(params, "id"))),
+    get_engraving: (params) => {
+      const document = currentDocument();
+      const engravingIndex = resolveEngravingIndex(document, optionalIndex(params, "engravingIndex"));
+      return { engravingIndex, engraving: structuredClone(document.engravings[engravingIndex]) };
+    },
 
     list_shapes: (params) => {
-      const engraving = resolveEngraving(currentDocument(), optionalString(params, "engravingId"));
-      return { engravingId: engraving.id, shapes: structuredClone(engraving.shapes) };
+      const document = currentDocument();
+      const engravingIndex = resolveEngravingIndex(document, optionalIndex(params, "engravingIndex"));
+      const engraving = document.engravings[engravingIndex]!;
+      return {
+        engravingIndex,
+        shapes: engraving.shapes.map((shape, index) => ({ index, ...structuredClone(shape) })),
+      };
     },
 
     get_resolved_svg: (params) => {
-      const engraving = resolveEngraving(currentDocument(), optionalString(params, "engravingId"));
+      const document = currentDocument();
+      const engravingIndex = resolveEngravingIndex(document, optionalIndex(params, "engravingIndex"));
+      const engraving = document.engravings[engravingIndex]!;
       return {
-        engravingId: engraving.id,
+        engravingIndex,
         height: engraving.height,
         svg: exportResolvedSvg(engraving),
         width: engraving.width,
@@ -166,7 +178,7 @@ export function createMcpApi(deps: McpApiDeps): McpApi {
       return mutating("before set_document_title", () => {
         useWorkspaceStore.getState().updateDocument((document) => { document.metadata.title = title; });
         syncActiveLibraryTitle(title);
-        setFeedback(`Renamed document to ${title}.`, useWorkspaceStore.getState().selectedShapeIds);
+        setFeedback(`Renamed document to ${title}.`, useWorkspaceStore.getState().selectedShapeIndices);
         return { title };
       });
     },
@@ -197,151 +209,145 @@ export function createMcpApi(deps: McpApiDeps): McpApi {
       return mutating(`before add_engraving:${name}`, () => {
         useWorkspaceStore.getState().updateDocument((document) => {
           document.engravings.push(engraving);
-          document.activeEngravingId = engraving.id;
+          document.activeEngravingIndex = document.engravings.length - 1;
         });
         setFeedback(`Added ${name}.`);
-        return { engraving: structuredClone(engraving) };
+        return { engravingIndex: useWorkspaceStore.getState().document.activeEngravingIndex, engraving: structuredClone(engraving) };
       });
     },
 
     update_engraving: async (params) => {
       const document = currentDocument();
-      const engraving = resolveEngraving(document, optionalString(params, "id"));
+      const engravingIndex = resolveEngravingIndex(document, optionalIndex(params, "engravingIndex"));
+      const engraving = document.engravings[engravingIndex]!;
       const updated = patchedEngraving(engraving, requireObject(params, "patch"));
-      return mutating(`before update_engraving:${engraving.id}`, () => {
+      return mutating(`before update_engraving:${engravingIndex}`, () => {
         useWorkspaceStore.getState().updateDocument((draft) => {
-          const index = draft.engravings.findIndex((candidate) => candidate.id === engraving.id);
-          if (index >= 0) draft.engravings[index] = updated;
-          draft.activeEngravingId = engraving.id;
+          draft.engravings[engravingIndex] = updated;
+          draft.activeEngravingIndex = engravingIndex;
         });
         setFeedback(`Updated ${updated.name}.`);
-        return { engraving: structuredClone(updated) };
+        return { engravingIndex, engraving: structuredClone(updated) };
       });
     },
 
     remove_engraving: async (params) => {
       const document = currentDocument();
-      const engraving = resolveEngraving(document, optionalString(params, "id"));
+      const engravingIndex = resolveEngravingIndex(document, requireIndex(params, "engravingIndex"));
+      const engraving = document.engravings[engravingIndex]!;
       if (document.engravings.length <= 1) throw new Error("the final engraving cannot be removed");
-      return mutating(`before remove_engraving:${engraving.id}`, () => {
-        useWorkspaceStore.getState().deleteEngraving(engraving.id);
+      return mutating(`before remove_engraving:${engravingIndex}`, () => {
+        useWorkspaceStore.getState().deleteEngraving(engravingIndex);
         setFeedback(`Removed ${engraving.name}.`);
-        return { removed: engraving.id };
+        return { removedEngravingIndex: engravingIndex };
       });
     },
 
     select_engraving: async (params) => {
-      const id = requireString(params, "id");
-      const engraving = resolveEngraving(currentDocument(), id);
-      return mutating(`before select_engraving:${id}`, () => {
-        useWorkspaceStore.getState().updateDocument((document) => { document.activeEngravingId = id; });
+      const document = currentDocument();
+      const engravingIndex = resolveEngravingIndex(document, requireIndex(params, "engravingIndex"));
+      const engraving = document.engravings[engravingIndex]!;
+      return mutating(`before select_engraving:${engravingIndex}`, () => {
+        useWorkspaceStore.getState().selectEngraving(engravingIndex);
         setFeedback(`Selected ${engraving.name}.`);
-        return { selected: id };
+        return { selectedEngravingIndex: engravingIndex };
       });
     },
 
     reorder_engraving: async (params) => {
       const document = currentDocument();
-      const sourceId = requireString(params, "sourceId");
-      const targetId = requireString(params, "targetId");
-      resolveEngraving(document, sourceId);
-      resolveEngraving(document, targetId);
-      if (sourceId === targetId) throw new Error("source and target engravings must differ");
+      const sourceIndex = resolveEngravingIndex(document, requireIndex(params, "sourceIndex"));
+      const targetIndex = resolveEngravingIndex(document, requireIndex(params, "targetIndex"));
+      if (sourceIndex === targetIndex) throw new Error("source and target engravings must differ");
       const edge = requireEnum(params, "edge", ["top", "bottom"] as const);
       return mutating("before reorder_engraving", () => {
-        useWorkspaceStore.getState().reorderEngraving(sourceId, targetId, edge);
+        useWorkspaceStore.getState().reorderEngraving(sourceIndex, targetIndex, edge);
         useWorkspaceStore.getState().setEditorStatus("Reordered engraving.");
-        return { edge, sourceId, targetId };
+        return { edge, sourceIndex, targetIndex };
       });
     },
 
     add_shapes: async (params) => {
       const document = currentDocument();
-      const engraving = resolveEngraving(document, optionalString(params, "engravingId"));
+      const engravingIndex = resolveEngravingIndex(document, optionalIndex(params, "engravingIndex"));
+      const engraving = document.engravings[engravingIndex]!;
       if (!Array.isArray(params.shapes) || params.shapes.length === 0) {
         throw new Error("shapes must be a non-empty array");
       }
-      const ids = new Set(engraving.shapes.map((shape) => shape.id));
-      const shapes = params.shapes.map((shape) => normalizeNewShape(shape, engraving, ids));
+      const shapes = params.shapes.map((shape) => normalizeNewShape(shape, engraving));
+      const startIndex = engraving.shapes.length;
+      const shapeIndices = shapes.map((_, index) => startIndex + index);
       return mutating(`before add_shapes:${shapes.length}`, () => {
         useWorkspaceStore.getState().updateDocument((draft) => {
-          const target = resolveEngraving(draft, engraving.id);
+          const target = draft.engravings[engravingIndex]!;
           target.shapes.push(...structuredClone(shapes));
-          draft.activeEngravingId = target.id;
+          draft.activeEngravingIndex = engravingIndex;
         });
-        const shapeIds = shapes.map((shape) => shape.id);
-        setFeedback(`Added ${shapes.length} ${plural(shapes.length, "shape")}.`, shapeIds);
-        return { engravingId: engraving.id, ids: shapeIds, shapes: structuredClone(shapes) };
+        setFeedback(`Added ${shapes.length} ${plural(shapes.length, "shape")}.`, shapeIndices);
+        return { engravingIndex, shapeIndices, shapes: structuredClone(shapes) };
       });
     },
 
     update_shape: async (params) => {
       const document = currentDocument();
-      const engraving = resolveEngraving(document, optionalString(params, "engravingId"));
-      const id = requireString(params, "id");
-      const existing = engraving.shapes.find((shape) => shape.id === id);
-      if (!existing) throw new Error(`no shape with id ${id}`);
+      const engravingIndex = resolveEngravingIndex(document, optionalIndex(params, "engravingIndex"));
+      const engraving = document.engravings[engravingIndex]!;
+      const shapeIndex = resolveShapeIndex(engraving, requireIndex(params, "shapeIndex"));
+      const existing = engraving.shapes[shapeIndex]!;
       const updated = patchedShape(existing, requireObject(params, "patch"), engraving);
-      return mutating(`before update_shape:${id}`, () => {
+      return mutating(`before update_shape:${shapeIndex}`, () => {
         useWorkspaceStore.getState().updateDocument((draft) => {
-          const target = resolveEngraving(draft, engraving.id);
-          const index = target.shapes.findIndex((shape) => shape.id === id);
-          if (index >= 0) target.shapes[index] = structuredClone(updated);
-          draft.activeEngravingId = target.id;
+          draft.engravings[engravingIndex]!.shapes[shapeIndex] = structuredClone(updated);
+          draft.activeEngravingIndex = engravingIndex;
         });
-        setFeedback(`Updated ${updated.type} ${id}.`, [id]);
-        return { engravingId: engraving.id, shape: structuredClone(updated) };
+        setFeedback(`Updated ${updated.type} at index ${shapeIndex}.`, [shapeIndex]);
+        return { engravingIndex, shapeIndex, shape: structuredClone(updated) };
       });
     },
 
     remove_shapes: async (params) => {
       const document = currentDocument();
-      const engraving = resolveEngraving(document, optionalString(params, "engravingId"));
-      const ids = requireStringArray(params, "ids");
-      const uniqueIds = [...new Set(ids)];
-      const available = new Set(engraving.shapes.map((shape) => shape.id));
-      const missing = uniqueIds.filter((id) => !available.has(id));
-      if (missing.length > 0) throw new Error(`unknown shape ids: ${missing.join(", ")}`);
-      return mutating(`before remove_shapes:${uniqueIds.length}`, () => {
+      const engravingIndex = resolveEngravingIndex(document, optionalIndex(params, "engravingIndex"));
+      const engraving = document.engravings[engravingIndex]!;
+      const shapeIndices = requireIndexArray(params, "shapeIndices");
+      const uniqueIndices = [...new Set(shapeIndices)];
+      for (const index of uniqueIndices) resolveShapeIndex(engraving, index);
+      return mutating(`before remove_shapes:${uniqueIndices.length}`, () => {
         useWorkspaceStore.getState().updateDocument((draft) => {
-          const target = resolveEngraving(draft, engraving.id);
-          const removed = new Set(uniqueIds);
-          target.shapes = target.shapes.filter((shape) => !removed.has(shape.id));
-          draft.activeEngravingId = target.id;
+          const removed = new Set(uniqueIndices);
+          const target = draft.engravings[engravingIndex]!;
+          target.shapes = target.shapes.filter((_, index) => !removed.has(index));
+          draft.activeEngravingIndex = engravingIndex;
         });
-        setFeedback(`Removed ${uniqueIds.length} ${plural(uniqueIds.length, "shape")}.`);
-        return { engravingId: engraving.id, removed: uniqueIds };
+        setFeedback(`Removed ${uniqueIndices.length} ${plural(uniqueIndices.length, "shape")}.`);
+        return { engravingIndex, removedShapeIndices: uniqueIndices };
       });
     },
 
     move_shape: async (params) => {
       const document = currentDocument();
-      const engraving = resolveEngraving(document, optionalString(params, "engravingId"));
-      const id = requireString(params, "id");
-      const currentIndex = engraving.shapes.findIndex((shape) => shape.id === id);
-      if (currentIndex < 0) throw new Error(`no shape with id ${id}`);
-      const index = requireInteger(params, "index", 0, engraving.shapes.length - 1);
-      return mutating(`before move_shape:${id}`, () => {
+      const engravingIndex = resolveEngravingIndex(document, optionalIndex(params, "engravingIndex"));
+      const engraving = document.engravings[engravingIndex]!;
+      const shapeIndex = resolveShapeIndex(engraving, requireIndex(params, "shapeIndex"));
+      const targetIndex = resolveShapeIndex(engraving, requireIndex(params, "targetIndex"));
+      return mutating(`before move_shape:${shapeIndex}`, () => {
         useWorkspaceStore.getState().updateDocument((draft) => {
-          const target = resolveEngraving(draft, engraving.id);
-          const from = target.shapes.findIndex((shape) => shape.id === id);
-          const [shape] = target.shapes.splice(from, 1);
-          if (shape) target.shapes.splice(index, 0, shape);
-          draft.activeEngravingId = target.id;
+          const target = draft.engravings[engravingIndex]!;
+          const [shape] = target.shapes.splice(shapeIndex, 1);
+          if (shape) target.shapes.splice(targetIndex, 0, shape);
+          draft.activeEngravingIndex = engravingIndex;
         });
-        setFeedback(`Moved shape ${id} to index ${index}.`, [id]);
-        return { engravingId: engraving.id, id, index };
+        setFeedback(`Moved shape ${shapeIndex} to index ${targetIndex}.`, [targetIndex]);
+        return { engravingIndex, shapeIndex, targetIndex };
       });
     },
 
     set_selection: (params) => {
-      const ids = requireStringArray(params, "ids", true);
+      const shapeIndices = requireIndexArray(params, "shapeIndices", true);
       const engraving = activeEngraving(useWorkspaceStore.getState().document);
-      const available = new Set(engraving.shapes.map((shape) => shape.id));
-      const missing = ids.filter((id) => !available.has(id));
-      if (missing.length > 0) throw new Error(`unknown shape ids: ${missing.join(", ")}`);
-      setFeedback(ids.length > 0 ? `Selected ${ids.length} ${plural(ids.length, "shape")}.` : "Selection cleared.", ids);
-      return { selectedShapeIds: useWorkspaceStore.getState().selectedShapeIds };
+      for (const index of shapeIndices) resolveShapeIndex(engraving, index);
+      setFeedback(shapeIndices.length > 0 ? `Selected ${shapeIndices.length} ${plural(shapeIndices.length, "shape")}.` : "Selection cleared.", shapeIndices);
+      return { selectedShapeIndices: useWorkspaceStore.getState().selectedShapeIndices };
     },
 
     list_snapshots: () => snapshots.map(({ id, label, source, timestamp }) => ({ id, label, source, timestamp })),
@@ -398,7 +404,9 @@ export function createMcpApi(deps: McpApiDeps): McpApi {
     },
 
     get_2d_preview: async (params) => {
-      const engraving = resolveEngraving(currentDocument(), optionalString(params, "engravingId"));
+      const document = currentDocument();
+      const engravingIndex = resolveEngravingIndex(document, optionalIndex(params, "engravingIndex"));
+      const engraving = document.engravings[engravingIndex]!;
       const repeatX = optionalInteger(params, "repeatX", 1, 8) ?? engraving.preview.repeatX;
       const repeatY = optionalInteger(params, "repeatY", 1, 8) ?? engraving.preview.repeatY;
       const maxDim = optionalInteger(params, "maxDim", 64, MAX_IMAGE_DIMENSION) ?? 768;
@@ -422,91 +430,59 @@ export function createMcpApi(deps: McpApiDeps): McpApi {
   return { handlers };
 }
 
-export function validateDocument(raw: unknown, title?: string): EngravingDocumentV3 {
-  validateRawDocumentIds(raw);
+export function validateDocument(raw: unknown, title?: string): EngravingDocumentV4 {
   const document = migrateEngravingDocument(raw, title);
   if (title) document.metadata.title = title.trim().slice(0, 50) || document.metadata.title;
-  const engravingIds = new Set<string>();
-  for (const engraving of document.engravings) {
-    if (engravingIds.has(engraving.id)) throw new Error(`duplicate engraving id: ${engraving.id}`);
-    engravingIds.add(engraving.id);
-    validateEngraving(engraving);
+  for (const [engravingIndex, engraving] of document.engravings.entries()) {
+    validateEngraving(engraving, engravingIndex);
   }
-  if (!engravingIds.has(document.activeEngravingId)) throw new Error("activeEngravingId does not identify an engraving");
+  resolveEngravingIndex(document, document.activeEngravingIndex);
   return document;
 }
 
-function validateRawDocumentIds(raw: unknown): void {
-  if (!raw || typeof raw !== "object") throw new Error("document must be an object");
-  const candidate = raw as { activeEngravingId?: unknown; engravings?: unknown };
-  if (!Array.isArray(candidate.engravings)) return;
-  const ids = candidate.engravings.map((value) => (
-    value && typeof value === "object" ? (value as { id?: unknown }).id : undefined
-  ));
-  const strings = ids.filter((id): id is string => typeof id === "string" && id.length > 0);
-  if (new Set(strings).size !== strings.length) throw new Error("document contains duplicate engraving ids");
-  if (typeof candidate.activeEngravingId === "string" && !strings.includes(candidate.activeEngravingId)) {
-    throw new Error("activeEngravingId does not identify an engraving");
-  }
-  for (const value of candidate.engravings) {
-    if (!value || typeof value !== "object") continue;
-    const shapes = (value as { shapes?: unknown }).shapes;
-    if (!Array.isArray(shapes)) continue;
-    const shapeIds = shapes.map((shape) => (
-      shape && typeof shape === "object" ? (shape as { id?: unknown }).id : undefined
-    )).filter((id): id is string => typeof id === "string" && id.length > 0);
-    if (new Set(shapeIds).size !== shapeIds.length) throw new Error("engraving contains duplicate shape ids");
+function validateEngraving(engraving: EngravingDocumentV1, engravingIndex = 0): void {
+  for (const [shapeIndex, shape] of engraving.shapes.entries()) {
+    validateShape(shape, engraving, engravingIndex, shapeIndex);
   }
 }
 
-function validateEngraving(engraving: EngravingDocumentV1): void {
-  const ids = new Set<string>();
-  for (const shape of engraving.shapes) {
-    if (ids.has(shape.id)) throw new Error(`duplicate shape id: ${shape.id}`);
-    ids.add(shape.id);
-    validateShape(shape, engraving);
-  }
-}
-
-function validateShape(shape: EngravingShape, engraving: EngravingDocumentV1): void {
+function validateShape(shape: EngravingShape, engraving: EngravingDocumentV1, engravingIndex = 0, shapeIndex = 0): void {
+  const location = `shape ${shapeIndex} in engraving ${engravingIndex}`;
   if (!isShape(shape)) throw new Error("invalid shape payload");
-  if (!shape.id.trim()) throw new Error("shape id cannot be empty");
   if (!Number.isInteger(shape.level) || shape.level < 1 || shape.level >= engraving.levels) {
-    throw new Error(`shape ${shape.id} level must be an integer from 1 to ${engraving.levels - 1}`);
+    throw new Error(`${location} level must be an integer from 1 to ${engraving.levels - 1}`);
   }
   if (shape.type === "rectangle" && (shape.width <= 0 || shape.height <= 0)) {
-    throw new Error(`rectangle ${shape.id} must have positive width and height`);
+    throw new Error(`${location} rectangle must have positive width and height`);
   }
   if (shape.type === "ellipse" && (shape.rx <= 0 || shape.ry <= 0)) {
-    throw new Error(`ellipse ${shape.id} must have positive radii`);
+    throw new Error(`${location} ellipse must have positive radii`);
   }
   if (!shapeUsesSnappedUnits(shape)) {
-    throw new Error(`shape ${shape.id} must use integer grid placements`);
+    throw new Error(`${location} must use integer grid placements`);
   }
   const polygon = shapeToPolygon(shape, engraving.preview.curveTolerance);
   if (polygon.length === 0 || multiPolygonArea([polygon]) <= 1e-12) {
-    throw new Error(`shape ${shape.id} is degenerate`);
+    throw new Error(`${location} is degenerate`);
   }
 }
 
-function normalizeNewShape(raw: unknown, engraving: EngravingDocumentV1, usedIds: Set<string>): EngravingShape {
+function normalizeNewShape(raw: unknown, engraving: EngravingDocumentV1): EngravingShape {
   if (!raw || typeof raw !== "object") throw new Error("each shape must be an object");
   const candidate = structuredClone(raw) as Partial<EngravingShape> & Record<string, unknown>;
-  candidate.id = typeof candidate.id === "string" && candidate.id.trim() ? candidate.id : createId();
-  if (usedIds.has(candidate.id)) throw new Error(`duplicate shape id: ${candidate.id}`);
+  if ("id" in candidate) throw new Error("shape id is obsolete; shapes are addressed by shapeIndex");
   candidate.level = candidate.level ?? engraving.activeLevel;
   candidate.transform = candidate.transform ?? IDENTITY_MATRIX;
   candidate.holes = candidate.holes ?? [];
   if (!isShape(candidate)) throw new Error(`invalid ${String(candidate.type ?? "shape")} payload`);
   validateShape(candidate, engraving);
-  usedIds.add(candidate.id);
   return candidate;
 }
 
 function patchedShape(existing: EngravingShape, patch: Record<string, unknown>, engraving: EngravingDocumentV1): EngravingShape {
-  if ("id" in patch && patch.id !== existing.id) throw new Error("shape id cannot be changed");
+  if ("id" in patch) throw new Error("shape id is obsolete; shapes are addressed by shapeIndex");
   if ("type" in patch && patch.type !== existing.type) throw new Error("shape type cannot be changed");
-  const common = ["id", "type", "level", "transform", "holes"];
+  const common = ["type", "level", "transform", "holes"];
   const specific: Record<EngravingShape["type"], string[]> = {
     ellipse: ["cx", "cy", "rx", "ry"],
     path: ["contour"],
@@ -516,7 +492,7 @@ function patchedShape(existing: EngravingShape, patch: Record<string, unknown>, 
   const allowed = new Set([...common, ...specific[existing.type]]);
   const unknown = Object.keys(patch).filter((key) => !allowed.has(key));
   if (unknown.length > 0) throw new Error(`unknown shape patch fields: ${unknown.join(", ")}`);
-  const merged = { ...structuredClone(existing), ...structuredClone(patch), id: existing.id, type: existing.type };
+  const merged = { ...structuredClone(existing), ...structuredClone(patch), type: existing.type };
   if (!isShape(merged)) throw new Error("shape patch produced an invalid shape");
   validateShape(merged, engraving);
   return merged;
@@ -589,12 +565,19 @@ function patchedEngraving(engraving: EngravingDocumentV1, patch: Record<string, 
   return updated;
 }
 
-function resolveEngraving(document: EngravingDocumentV3, id?: string): EngravingDocumentV1 {
-  const engraving = id
-    ? document.engravings.find((candidate) => candidate.id === id)
-    : activeEngraving(document);
-  if (!engraving) throw new Error(`no engraving with id ${id}`);
-  return engraving;
+function resolveEngravingIndex(document: EngravingDocumentV4, index?: number): number {
+  const resolved = index ?? document.activeEngravingIndex;
+  if (!Number.isInteger(resolved) || resolved < 0 || resolved >= document.engravings.length) {
+    throw new Error(`engravingIndex must be an integer from 0 to ${document.engravings.length - 1}`);
+  }
+  return resolved;
+}
+
+function resolveShapeIndex(engraving: EngravingDocumentV1, index: number): number {
+  if (!Number.isInteger(index) || index < 0 || index >= engraving.shapes.length) {
+    throw new Error(`shapeIndex must be an integer from 0 to ${engraving.shapes.length - 1}`);
+  }
+  return index;
 }
 
 function syncActiveLibraryTitle(title: string): void {
@@ -602,21 +585,18 @@ function syncActiveLibraryTitle(title: string): void {
   if (library.activeId) library.renameDocument(library.activeId, title);
 }
 
-function nextEngravingName(document: EngravingDocumentV3): string {
+function nextEngravingName(document: EngravingDocumentV4): string {
   const names = new Set(document.engravings.map((engraving) => engraving.name));
   let index = document.engravings.length + 1;
   while (names.has(`Engraving ${index}`)) index += 1;
   return `Engraving ${index}`;
 }
 
-function diffDocuments(before: EngravingDocumentV3, after: EngravingDocumentV3) {
-  const beforeEngravings = new Set(before.engravings.map((engraving) => engraving.id));
-  const afterEngravings = new Set(after.engravings.map((engraving) => engraving.id));
-  const shapeCount = (document: EngravingDocumentV3) => document.engravings.reduce((sum, engraving) => sum + engraving.shapes.length, 0);
+function diffDocuments(before: EngravingDocumentV4, after: EngravingDocumentV4) {
+  const shapeCount = (document: EngravingDocumentV4) => document.engravings.reduce((sum, engraving) => sum + engraving.shapes.length, 0);
   return {
+    activeEngravingIndex: { after: after.activeEngravingIndex, before: before.activeEngravingIndex },
     engravingCount: { after: after.engravings.length, before: before.engravings.length },
-    engravingsAdded: [...afterEngravings].filter((id) => !beforeEngravings.has(id)),
-    engravingsRemoved: [...beforeEngravings].filter((id) => !afterEngravings.has(id)),
     shapeCount: { after: shapeCount(after), before: shapeCount(before) },
   };
 }
@@ -691,7 +671,8 @@ function blobToBase64(blob: Blob): Promise<string> {
 
 function loadPersistedSnapshots(storage: StorageLike): McpSnapshot[] {
   try {
-    const parsed = JSON.parse(storage.getItem(SNAPSHOT_STORAGE_KEY) ?? "[]") as unknown;
+    const serialized = storage.getItem(SNAPSHOT_STORAGE_KEY) ?? storage.getItem(LEGACY_SNAPSHOT_STORAGE_KEY) ?? "[]";
+    const parsed = JSON.parse(serialized) as unknown;
     if (!Array.isArray(parsed)) return [];
     return parsed.flatMap((value): McpSnapshot[] => {
       if (!value || typeof value !== "object") return [];
@@ -717,7 +698,10 @@ function loadPersistedSnapshots(storage: StorageLike): McpSnapshot[] {
 
 function persistSnapshots(storage: StorageLike, snapshots: McpSnapshot[]): void {
   try {
-    storage.setItem(SNAPSHOT_STORAGE_KEY, JSON.stringify(snapshots.slice(0, SNAPSHOT_PERSIST)));
+    storage.setItem(SNAPSHOT_STORAGE_KEY, JSON.stringify(snapshots.slice(0, SNAPSHOT_PERSIST).map((snapshot) => ({
+      ...snapshot,
+      document: encodeCompactDocument(snapshot.document),
+    }))));
   } catch {
     // The in-memory ring remains available if localStorage is unavailable or full.
   }
@@ -742,6 +726,28 @@ function optionalString(params: Record<string, unknown>, key: string): string | 
   return value;
 }
 
+function requireIndex(params: Record<string, unknown>, key: string): number {
+  const value = params[key];
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+    throw new Error(`${key} must be a non-negative integer`);
+  }
+  return value;
+}
+
+function optionalIndex(params: Record<string, unknown>, key: string): number | undefined {
+  if (params[key] === undefined) return undefined;
+  return requireIndex(params, key);
+}
+
+function requireIndexArray(params: Record<string, unknown>, key: string, allowEmpty = false): number[] {
+  const value = params[key];
+  if (!Array.isArray(value) || (!allowEmpty && value.length === 0)
+    || value.some((item) => typeof item !== "number" || !Number.isInteger(item) || item < 0)) {
+    throw new Error(`${key} must be ${allowEmpty ? "an" : "a non-empty"} array of non-negative integers`);
+  }
+  return value as number[];
+}
+
 function requireTrimmedString(params: Record<string, unknown>, key: string, maximum: number): string {
   const value = requireString(params, key).trim().slice(0, maximum);
   if (!value) throw new Error(`${key} cannot be empty`);
@@ -751,14 +757,6 @@ function requireTrimmedString(params: Record<string, unknown>, key: string, maxi
 function optionalTrimmedString(params: Record<string, unknown>, key: string, maximum: number): string | undefined {
   if (params[key] === undefined) return undefined;
   return requireTrimmedString(params, key, maximum);
-}
-
-function requireStringArray(params: Record<string, unknown>, key: string, allowEmpty = false): string[] {
-  const value = params[key];
-  if (!Array.isArray(value) || (!allowEmpty && value.length === 0) || value.some((item) => typeof item !== "string" || !item)) {
-    throw new Error(`${key} must be ${allowEmpty ? "an" : "a non-empty"} array of strings`);
-  }
-  return value as string[];
 }
 
 function requireInteger(params: Record<string, unknown>, key: string, minimum: number, maximum: number): number {

@@ -21,7 +21,9 @@ The 3D preview unions contours at each depth threshold before triangulation. Its
 ## Document Export
 
 `File > Export > Document` can save either the complete editable document or an optimized runtime JSON
-file. Optimized exports contain no document metadata, editor state, source shapes, or preview settings. Each
+file. Editable exports use the compact v4 codec: engravings and shapes are addressed by their zero-based
+array indices, default values are omitted, shape geometry is stored in tagged tuples, and contour coordinates
+are flattened. Optimized exports contain no document metadata, editor state, source shapes, or preview settings. Each
 named engraving becomes a kebab-case layer ID; repeated IDs receive `-2`, `-3`, and later suffixes in
 document order.
 
@@ -38,8 +40,29 @@ npm test
 npm run build
 npm run dev:proxy
 npm run mcp:server
+npm run migrate-documents -- path/to/document.engraving.json
 npm run pixel-grid -- path/to/pixel-art.png
 ```
+
+## Storage Migration
+
+The browser automatically upgrades saved v1-v3 library entries to compact v4 when it next persists them.
+To migrate exported documents or a JSON dump of the browser library without opening the editor, run:
+
+```sh
+# Write a sibling document.engraving.v4.json file
+npm run migrate-documents -- path/to/document.engraving.json
+
+# Inspect only; exits non-zero when migration is needed
+npm run migrate-documents -- --check path/to/document.engraving.json
+
+# Replace the input after creating a .bak copy
+npm run migrate-documents -- --in-place path/to/document.engraving.json
+```
+
+The command accepts multiple input files and reports the before/after byte counts. `--output <file>` selects
+an explicit destination for a single input. Optimized runtime exports are intentionally rejected because
+their editor geometry and metadata have already been stripped.
 
 ## Pixel Grid Extractor
 
@@ -91,6 +114,9 @@ shape editing, live selection feedback, undo/redo, reversible safety snapshots, 
 resolved SVG/PNG output, deterministic 3D renders, and current-viewport capture. Every valid document
 mutation is snapshotted before it is applied; saved library entries can be listed, created, overwritten, and
 opened, but not deleted through MCP.
+
+Live MCP engraving and shape tools use `engravingIndex`, `shapeIndex`, and `shapeIndices`; obsolete UUID
+fields are rejected. Only library versions and safety snapshots retain stable string IDs.
 
 The WebSocket defaults to `127.0.0.1:51788`. To override it, set `GE_MCP_WS_PORT` for the MCP process and
 the same value as `VITE_GE_MCP_WS_PORT` for Vite. `GE_MCP_CALL_TIMEOUT_MS` changes the default 20-second

@@ -51,27 +51,28 @@ export function EditorViewport() {
   const statusRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<SvgEditor | null>(null);
   const activeTool = useWorkspaceStore((state) => state.activeTool);
-  const selectedShapeIds = useWorkspaceStore((state) => state.selectedShapeIds);
+  const selectedShapeIndices = useWorkspaceStore((state) => state.selectedShapeIndices);
   const editorStatus = useWorkspaceStore((state) => state.editorStatus);
   const engraving = useWorkspaceStore((state) => activeEngraving(state.document));
+  const activeEngravingIndex = useWorkspaceStore((state) => state.document.activeEngravingIndex);
   const command = useWorkspaceStore((state) => state.editorCommand);
   const binding = useMemo(createBinding, []);
   useEffect(() => {
     if (!svgRef.current || !statusRef.current) return;
-    const editor = new SvgEditor(svgRef.current, binding, statusRef.current, (shapes) => useWorkspaceStore.getState().setSelectedShapeIds(shapes.map((shape) => shape.id)), (tool) => useWorkspaceStore.getState().setActiveTool(tool));
+    const editor = new SvgEditor(svgRef.current, binding, statusRef.current, (indices) => useWorkspaceStore.getState().setSelectedShapeIndices(indices), (tool) => useWorkspaceStore.getState().setActiveTool(tool));
     editorRef.current = editor;
     editor.setTool(useWorkspaceStore.getState().activeTool);
     return () => { editor.dispose(); editorRef.current = null; };
-  }, [binding]);
+  }, [activeEngravingIndex, binding]);
   useEffect(() => { editorRef.current?.setTool(activeTool); }, [activeTool]);
-  useEffect(() => { editorRef.current?.setSelectedShapes(selectedShapeIds); }, [selectedShapeIds]);
+  useEffect(() => { editorRef.current?.setSelectedShapes(selectedShapeIndices); }, [selectedShapeIndices]);
   useEffect(() => { if (statusRef.current) statusRef.current.textContent = editorStatus; }, [editorStatus]);
   useEffect(() => {
     const copy = (event: ClipboardEvent) => {
       if (isEditableTarget(event.target) || !event.clipboardData) return;
       const state = useWorkspaceStore.getState();
-      const selected = new Set(state.selectedShapeIds);
-      const shapes = activeEngraving(state.document).shapes.filter((shape) => selected.has(shape.id));
+      const selected = new Set(state.selectedShapeIndices);
+      const shapes = activeEngraving(state.document).shapes.filter((_, index) => selected.has(index));
       if (shapes.length === 0) return;
       event.preventDefault();
       writeShapeClipboardData(event.clipboardData, shapes);
@@ -104,7 +105,7 @@ export function EditorViewport() {
   return <section aria-label="Engraving editor" className="relative h-full min-h-0 overflow-hidden bg-muted">
     <svg ref={svgRef} id="engraving-editor" role="application" aria-label="SVG engraving canvas" data-tool={activeTool} />
     <FloatingActionPanel aria-label="Drawing tools" orientation="vertical" placement="top-left">{tools.map(({ id, label, icon: Icon }) => <Tooltip key={id}><TooltipTrigger asChild><Button aria-label={label} data-active={activeTool === id} className="data-[active=true]:bg-primary data-[active=true]:text-primary-foreground" onClick={() => useWorkspaceStore.getState().setActiveTool(id)} size="icon-sm" variant="ghost"><Icon /></Button></TooltipTrigger><TooltipContent side="right">{label}</TooltipContent></Tooltip>)}<div className="mx-1 border-t" /><Tooltip><TooltipTrigger asChild><Button aria-label="Fit editor" onClick={() => editorRef.current?.resetView()} size="icon-sm" variant="ghost"><Scan /></Button></TooltipTrigger><TooltipContent side="right">Fit editor</TooltipContent></Tooltip></FloatingActionPanel>
-    <FloatingActionPanel aria-label="Engraving levels" placement="bottom-center">{Array.from({ length: engraving.levels - 1 }, (_, index) => index + 1).map((level) => { const gray = depthGray(level, engraving.levels, engraving.invert); return <button key={level} className="depth-swatch flex items-center justify-center" data-active={engraving.activeLevel === level} style={{ "--swatch": `rgb(${gray} ${gray} ${gray})` } as React.CSSProperties} title={`Level ${level}`} onClick={() => useWorkspaceStore.getState().updateActiveEngraving((draft) => { draft.activeLevel = level; const selected = new Set(selectedShapeIds); for (const shape of draft.shapes) if (selected.has(shape.id)) shape.level = level; })} type="button"><span>{level}</span></button>; })}</FloatingActionPanel>
+    <FloatingActionPanel aria-label="Engraving levels" placement="bottom-center">{Array.from({ length: engraving.levels - 1 }, (_, index) => index + 1).map((level) => { const gray = depthGray(level, engraving.levels, engraving.invert); return <button key={level} className="depth-swatch flex items-center justify-center" data-active={engraving.activeLevel === level} style={{ "--swatch": `rgb(${gray} ${gray} ${gray})` } as React.CSSProperties} title={`Level ${level}`} onClick={() => useWorkspaceStore.getState().updateActiveEngraving((draft) => { draft.activeLevel = level; const selected = new Set(selectedShapeIndices); for (const [index, shape] of draft.shapes.entries()) if (selected.has(index)) shape.level = level; })} type="button"><span>{level}</span></button>; })}</FloatingActionPanel>
     <div ref={statusRef} className="pointer-events-none absolute bottom-3 left-3 max-w-[45%] rounded-md border bg-card/90 px-2 py-1 text-[11px] text-muted-foreground shadow-sm" />
   </section>;
 }

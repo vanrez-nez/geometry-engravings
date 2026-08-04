@@ -1,6 +1,6 @@
 import { pointInMultiPolygon, resolveBaseThresholds } from "@/geometry/contours";
-import { cloneEngravingDocument } from "@/model/document";
-import type { EngravingDocumentV1, EngravingDocumentV3 } from "@/model/types";
+import { cloneEngravingDocument, encodeCompactDocument } from "@/model/document";
+import type { CompactEngravingDocumentV4, EngravingDocumentV1, EngravingDocumentV4 } from "@/model/types";
 
 import { downloadText } from "./svg";
 
@@ -89,7 +89,7 @@ export function allocateLayerIds(names: readonly string[]): string[] {
 }
 
 export function buildOptimizedDocumentExport(
-  document: EngravingDocumentV3,
+  document: EngravingDocumentV4,
 ): OptimizedEngravingDocumentV1 {
   const ids = allocateLayerIds(document.engravings.map((engraving) => engraving.name));
   const layers: Record<string, OptimizedEngravingLayerV1> = {};
@@ -113,27 +113,28 @@ export function buildOptimizedDocumentExport(
 }
 
 export function buildEditableDocumentExport(
-  document: EngravingDocumentV3,
+  document: EngravingDocumentV4,
   title: string,
-): EngravingDocumentV3 {
-  return {
+): CompactEngravingDocumentV4 {
+  const titled = {
     ...cloneEngravingDocument(document),
     metadata: { title },
   };
+  return encodeCompactDocument(titled);
 }
 
 export function serializeDocumentExport(
-  document: EngravingDocumentV3,
+  document: EngravingDocumentV4,
   title: string,
   format: DocumentExportFormat,
 ): string {
   return format === "optimized"
     ? JSON.stringify(buildOptimizedDocumentExport(document))
-    : `${JSON.stringify(buildEditableDocumentExport(document, title), null, 2)}\n`;
+    : JSON.stringify(buildEditableDocumentExport(document, title));
 }
 
 export function downloadDocumentExport(
-  document: EngravingDocumentV3,
+  document: EngravingDocumentV4,
   title: string,
   format: DocumentExportFormat,
 ): void {

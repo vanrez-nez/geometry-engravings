@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { activeEngraving, createEngravingDocument, IDENTITY_MATRIX } from "@/model/document";
-import type { EngravingDocumentV3, EngravingShape } from "@/model/types";
+import type { EngravingDocumentV4, EngravingShape } from "@/model/types";
 import type { EngravingPreview } from "@/scene/main";
 import { useWorkspaceStore } from "@/store/app";
 import { useDocumentLibraryStore, type DocumentEntry } from "@/store/document-library";
@@ -29,15 +29,15 @@ describe("Geometry Engravings MCP API", () => {
     nextSnapshot = 1;
   });
 
-  it("adds missing shape ids through one undoable mutation and selects the result", async () => {
+  it("adds index-addressed shapes through one undoable mutation and selects the result", async () => {
     const api = createApi(storage, () => `snapshot-${nextSnapshot++}`);
     const result = await api.handlers.add_shapes?.({
       shapes: [{ type: "rectangle", x: 1, y: 2, width: 4, height: 3 }],
-    }) as { ids: string[] };
+    }) as { shapeIndices: number[] };
 
-    expect(result.ids).toHaveLength(1);
-    expect(activeEngraving(useWorkspaceStore.getState().document).shapes[0]?.id).toBe(result.ids[0]);
-    expect(useWorkspaceStore.getState().selectedShapeIds).toEqual(result.ids);
+    expect(result.shapeIndices).toEqual([0]);
+    expect(activeEngraving(useWorkspaceStore.getState().document).shapes).toHaveLength(1);
+    expect(useWorkspaceStore.getState().selectedShapeIndices).toEqual([0]);
     expect(useWorkspaceStore.getState().historyPast).toHaveLength(1);
     expect(await api.handlers.list_snapshots?.({})).toEqual([
       expect.objectContaining({ id: "snapshot-1", source: "auto" }),
@@ -73,7 +73,7 @@ describe("Geometry Engravings MCP API", () => {
 
     await api.handlers.restore_snapshot?.({ id: manual.id });
     expect(activeEngraving(useWorkspaceStore.getState().document).shapes).toEqual([]);
-    expect(useWorkspaceStore.getState().selectedShapeIds).toEqual([]);
+    expect(useWorkspaceStore.getState().selectedShapeIndices).toEqual([]);
     expect(await api.handlers.list_snapshots?.({})).toEqual([
       expect.objectContaining({ label: "before restore_snapshot", source: "auto" }),
       expect.objectContaining({ label: "before add_shapes:1", source: "auto" }),
@@ -95,16 +95,16 @@ describe("Geometry Engravings MCP API", () => {
     const document = createEngravingDocument("Levels");
     const first = activeEngraving(document);
     first.levels = 3;
-    first.shapes.push(rectangle("depth", 2));
-    const second = { ...structuredClone(first), id: "second", name: "Second", shapes: [] };
+    first.shapes.push(rectangle(2));
+    const second = { ...structuredClone(first), name: "Second", shapes: [] };
     document.engravings.push(second);
-    document.activeEngravingId = second.id;
+    document.activeEngravingIndex = 1;
     useWorkspaceStore.getState().setDocument(document);
     const api = createApi(storage, () => `snapshot-${nextSnapshot++}`);
 
-    await api.handlers.update_engraving?.({ id: first.id, patch: { levels: 5 } });
+    await api.handlers.update_engraving?.({ engravingIndex: 0, patch: { levels: 5 } });
     const updated = activeEngraving(useWorkspaceStore.getState().document);
-    expect(updated.id).toBe(first.id);
+    expect(useWorkspaceStore.getState().document.activeEngravingIndex).toBe(0);
     expect(updated.levels).toBe(5);
     expect(updated.shapes[0]?.level).toBe(4);
     expect(useWorkspaceStore.getState().editorStatus).toBe("Updated Engraving 1.");
@@ -132,15 +132,26 @@ describe("Geometry Engravings MCP API", () => {
     expect(useDocumentLibraryStore.getState().documents.first?.title).toBe("First");
   });
 
-  it("rejects duplicate ids and degenerate shapes in whole-document injection", () => {
-    const duplicate = createEngravingDocument();
-    const engraving = activeEngraving(duplicate);
-    engraving.shapes.push(rectangle("same", 1), rectangle("same", 1));
-    expect(() => validateDocument(duplicate)).toThrow("duplicate shape ids");
-
+  it("rejects obsolete ids and degenerate shapes", async () => {
+    const api = createApi(storage, () => `snapshot-${nextSnapshot++}`);
+    await expect(api.handlers.add_shapes?.({
+      shapes: [{ id: "obsolete", type: "rectangle", x: 0, y: 0, width: 2, height: 2 }],
+    })).rejects.toThrow("shape id is obsolete");
     const degenerate = createEngravingDocument();
-    activeEngraving(degenerate).shapes.push({ ...rectangle("flat", 1), height: 0 });
+    activeEngraving(degenerate).shapes.push({ ...rectangle(1), height: 0 });
     expect(() => validateDocument(degenerate)).toThrow("positive width and height");
+  });
+
+  it("updates and removes shapes by numeric index", async () => {
+    const api = createApi(storage, () => `snapshot-${nextSnapshot++}`);
+    await api.handlers.add_shapes?.({ shapes: [
+      { type: "rectangle", x: 0, y: 0, width: 2, height: 2 },
+      { type: "rectangle", x: 4, y: 0, width: 2, height: 2 },
+    ] });
+    await api.handlers.update_shape?.({ shapeIndex: 1, patch: { width: 3 } });
+    expect((activeEngraving(useWorkspaceStore.getState().document).shapes[1] as { width: number }).width).toBe(3);
+    await api.handlers.remove_shapes?.({ shapeIndices: [0] });
+    expect(activeEngraving(useWorkspaceStore.getState().document).shapes).toHaveLength(1);
   });
 });
 
@@ -148,10 +159,10 @@ function createApi(storage: MemoryStorage, uuid: () => string) {
   return createMcpApi({ now: () => 100, preview, storage, uuid });
 }
 
-function entry(id: string, document: EngravingDocumentV3, updatedAt: number): DocumentEntry {
+function entry(id: string, document: EngravingDocumentV4, updatedAt: number): DocumentEntry {
   return { document: structuredClone(document), id, title: document.metadata.title, updatedAt };
 }
 
-function rectangle(id: string, level: number): Extract<EngravingShape, { type: "rectangle" }> {
-  return { id, type: "rectangle", level, transform: IDENTITY_MATRIX, holes: [], x: 0, y: 0, width: 2, height: 2 };
+function rectangle(level: number): Extract<EngravingShape, { type: "rectangle" }> {
+  return { type: "rectangle", level, transform: IDENTITY_MATRIX, holes: [], x: 0, y: 0, width: 2, height: 2 };
 }
