@@ -29,10 +29,11 @@ npm run mcp:server
 
 ## MCP Server
 
-The development app includes a local MCP bridge modeled after Material Designer. The MCP process speaks
-stdio to the client and hosts a localhost WebSocket; the open editor tab connects outbound and applies every
-tool call through the live Zustand store, so document edits immediately update the SVG editor and relief
-preview.
+The development app includes a local MCP bridge modeled after Material Designer. Each MCP process speaks
+stdio to its client, while the processes share one elected localhost WebSocket hub. The open editor tab
+connects outbound to that hub and applies every tool call through the live Zustand store, so document edits
+immediately update the SVG editor and relief preview. Multiple Codex sessions can use the same tab; if the
+hub-owning process exits, another connected MCP process takes over and the page reconnects automatically.
 
 Start the development app and leave its tab open:
 

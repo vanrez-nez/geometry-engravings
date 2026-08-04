@@ -7,72 +7,14 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { WebSocket, WebSocketServer } from "ws";
+import { SharedPageBridge } from "./geometry-engravings-mcp-bridge.mjs";
 
 const WS_HOST = "127.0.0.1";
 const WS_PORT = Number.parseInt(process.env.GE_MCP_WS_PORT || "51788", 10);
 const CALL_TIMEOUT_MS = Number.parseInt(process.env.GE_MCP_CALL_TIMEOUT_MS || "20000", 10);
 
-let page = null;
-let nextId = 1;
-const pending = new Map();
-const wss = new WebSocketServer({ host: WS_HOST, port: WS_PORT });
-
-wss.on("listening", () => {
-  console.error(`[mcp] WebSocket bridge listening on ws://${WS_HOST}:${WS_PORT}`);
-  console.error("[mcp] open the Geometry Engravings development app so its page bridge connects.");
-});
-wss.on("error", (error) => console.error(`[mcp] WebSocket server error: ${error?.message ?? error}`));
-wss.on("connection", (socket) => {
-  page = socket;
-  console.error("[mcp] app tab connected");
-  socket.on("message", (data) => {
-    let message;
-    try {
-      message = JSON.parse(String(data));
-    } catch {
-      return;
-    }
-    if (message?.hello) {
-      console.error(`[mcp] hello from ${message.app} (document v${message.documentVersion})`);
-      return;
-    }
-    if (typeof message?.id !== "number") return;
-    const request = pending.get(message.id);
-    if (!request) return;
-    pending.delete(message.id);
-    clearTimeout(request.timer);
-    if (message.ok) request.resolve(message.result);
-    else request.reject(new Error(message.error?.message || "page returned an error"));
-  });
-  socket.on("close", () => {
-    if (page !== socket) return;
-    page = null;
-    console.error("[mcp] app tab disconnected");
-    for (const [id, request] of pending) {
-      pending.delete(id);
-      clearTimeout(request.timer);
-      request.reject(new Error("Geometry Engravings tab disconnected during the call."));
-    }
-  });
-  socket.on("error", (error) => console.error(`[mcp] socket error: ${error?.message ?? error}`));
-});
-
-function callPage(method, params) {
-  return new Promise((resolve, reject) => {
-    if (!page || page.readyState !== WebSocket.OPEN) {
-      reject(new Error("No Geometry Engravings tab connected — open the development app and retry."));
-      return;
-    }
-    const id = nextId++;
-    const timer = setTimeout(() => {
-      pending.delete(id);
-      reject(new Error(`Timed out after ${CALL_TIMEOUT_MS}ms waiting for the app to respond to "${method}".`));
-    }, CALL_TIMEOUT_MS);
-    pending.set(id, { reject, resolve, timer });
-    page.send(JSON.stringify({ id, method, params }));
-  });
-}
+const bridge = new SharedPageBridge({ host: WS_HOST, port: WS_PORT, callTimeoutMs: CALL_TIMEOUT_MS });
+void bridge.start();
 
 const OBJ = (properties = {}, required = []) => ({ type: "object", properties, required });
 const STRING = { type: "string" };
@@ -183,7 +125,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const { name, arguments: args } = request.params;
   if (!toolNames.has(name)) return { content: [{ type: "text", text: `Unknown tool: ${name}` }], isError: true };
   try {
-    const result = await callPage(name, args ?? {});
+    const result = await bridge.call(name, args ?? {});
     if (isImageResult(result)) {
       return { content: [{ type: "image", data: result.base64, mimeType: result.mime }] };
     }
