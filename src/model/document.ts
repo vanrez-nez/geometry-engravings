@@ -47,6 +47,8 @@ export function createDocument(name = "Engraving 1"): EngravingDocumentV1 {
     wrapY: true,
     shapes: [],
     preview: {
+      renderMode: "geometry",
+      textureScale: 1,
       repeatX: 3,
       repeatY: 3,
       engravingDepth: 0.25,
@@ -133,6 +135,8 @@ export function clampDocument(document: EngravingDocumentV1): EngravingDocumentV
   document.wrapY = document.wrapY !== false;
   document.preview.repeatX = clampInteger(document.preview.repeatX, 1, 8);
   document.preview.repeatY = clampInteger(document.preview.repeatY, 1, 8);
+  document.preview.renderMode = document.preview.renderMode === "heightMap" ? "heightMap" : "geometry";
+  document.preview.textureScale = clampNumber(document.preview.textureScale, 0.25, 16);
   document.preview.engravingDepth = clampNumber(
     document.preview.engravingDepth,
     0.001,
@@ -574,6 +578,8 @@ function encodeCompactEngraving(engraving: EngravingDocumentV1, index: number): 
     | (Number(!engraving.wrapY) << 3);
   if (flags !== 0) compact.f = flags;
   const preview: NonNullable<CompactEngravingV4["p"]> = {};
+  if (engraving.preview.renderMode === "heightMap") preview.m = 1;
+  if (engraving.preview.textureScale !== defaults.preview.textureScale) preview.t = engraving.preview.textureScale;
   if (engraving.preview.repeatX !== defaults.preview.repeatX
     || engraving.preview.repeatY !== defaults.preview.repeatY) {
     preview.r = [engraving.preview.repeatX, engraving.preview.repeatY];
@@ -606,6 +612,8 @@ function decodeCompactEngraving(compact: CompactEngravingV4, index: number): Eng
   engraving.wrapX = (flags & 4) === 0;
   engraving.wrapY = (flags & 8) === 0;
   if (compact.p?.r) [engraving.preview.repeatX, engraving.preview.repeatY] = compact.p.r;
+  engraving.preview.renderMode = compact.p?.m === 1 ? "heightMap" : "geometry";
+  engraving.preview.textureScale = compact.p?.t ?? engraving.preview.textureScale;
   engraving.preview.engravingDepth = compact.p?.d ?? engraving.preview.engravingDepth;
   engraving.preview.slabThickness = compact.p?.s ?? engraving.preview.slabThickness;
   engraving.preview.curveTolerance = compact.p?.c ?? engraving.preview.curveTolerance;

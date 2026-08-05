@@ -4,6 +4,7 @@ import { ImagePreview } from "@/components/ui/composables/ImagePreview";
 import { Point2Input, Point3Input, type LockPair } from "@/components/ui/composables/point-input";
 import { NumericDragField } from "@/components/ui/composables/numeric-drag-input";
 import { Switch } from "@/components/ui/primitives/switch";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/primitives/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/primitives/tabs";
 import { exportResolvedSvg } from "@/export/svg";
 import { activeEngraving, remapLevels } from "@/model/document";
@@ -64,6 +65,13 @@ export function EngravingPropertiesWidget() {
         </div>
       </TabsContent>
       <TabsContent className="grid gap-3" value="scene">
+        <label className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+          <span>Preview mode</span>
+          <Select value={engraving.preview.renderMode} onValueChange={(value) => setPreview((preview) => { preview.renderMode = value as "geometry" | "heightMap"; })}>
+            <SelectTrigger aria-label="Preview mode" className="w-32 bg-background" size="xs"><SelectValue /></SelectTrigger>
+            <SelectContent><SelectItem value="geometry">Geometry</SelectItem><SelectItem value="heightMap">Normal Map</SelectItem></SelectContent>
+          </Select>
+        </label>
         <label className="flex items-center justify-between gap-3 text-xs text-muted-foreground"><span>Wireframe</span><Switch aria-label="Wireframe" checked={engraving.preview.wireframe} onCheckedChange={(value) => update((draft) => { draft.preview.wireframe = value; })} size="sm" /></label>
         <Point2Input
           fields={{ x: { min: 1, max: 8, step: 1 }, y: { min: 1, max: 8, step: 1 } }}
@@ -77,6 +85,7 @@ export function EngravingPropertiesWidget() {
           {...sceneTransaction}
         />
         <NumericDragField ariaLabel="Cut depth" fieldLabel="D" label="Cut depth" min={.001} max={100} step={.05} value={engraving.preview.engravingDepth} onValueChange={(value) => setPreview((preview) => { preview.engravingDepth = value; })} {...sceneTransaction} />
+        {engraving.preview.renderMode === "heightMap" ? <NumericDragField ariaLabel="Texture scale" fieldLabel="S" label="Texture scale" min={.25} max={16} step={.25} value={engraving.preview.textureScale} onValueChange={(value) => setPreview((preview) => { preview.textureScale = value; })} {...sceneTransaction} /> : null}
         <NumericDragField ariaLabel="Slab thickness" fieldLabel="T" label="Slab thickness" min={.01} max={200} step={.05} value={engraving.preview.slabThickness} onValueChange={(value) => setPreview((preview) => { preview.slabThickness = value; })} {...sceneTransaction} />
         <NumericDragField ariaLabel="Curve tolerance" fieldLabel="T" label="Curve tolerance" min={.005} max={1} step={.005} value={engraving.preview.curveTolerance} onValueChange={(value) => setPreview((preview) => { preview.curveTolerance = value; })} {...sceneTransaction} />
         <Point3Input

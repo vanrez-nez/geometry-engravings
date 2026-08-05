@@ -50,7 +50,7 @@ const tools = [
   { name: "get_engraving", description: "Get one engraving by zero-based index, or the active engraving when omitted.", inputSchema: OBJ(targetEngraving) },
   { name: "list_shapes", description: "Get all shapes in one engraving in stacking order.", inputSchema: OBJ(targetEngraving) },
   { name: "get_resolved_svg", description: "Resolve the exact depth bands of one engraving and return SVG text.", inputSchema: OBJ(targetEngraving) },
-  { name: "get_preview_status", description: "Get current geometry worker readiness, revision, vertex/triangle counts, and error state.", inputSchema: OBJ() },
+  { name: "get_preview_status", description: "Get current preview mode, readiness, revision, map resolution or mesh counts, and error state.", inputSchema: OBJ() },
   {
     name: "load_document",
     description: "Validate, migrate, and replace the live document. Auto-snapshots first. dryRun returns the normalized document and diff without mutation.",
@@ -106,7 +106,7 @@ const tools = [
   },
   {
     name: "get_render",
-    description: "Capture a deterministic fitted relief JPEG. Default view is perspective; front is orthogonal to the engraving plane.",
+    description: "Capture a deterministic fitted 3D preview JPEG in the active geometry or height-map mode. Default view is perspective; front is orthogonal to the engraving plane.",
     inputSchema: OBJ({ ...imageOptions, view: { type: "string", enum: ["perspective", "front"] } }),
   },
   { name: "get_viewport", description: "Capture the live 3D viewport using the current camera and lighting as a JPEG.", inputSchema: OBJ(imageOptions) },

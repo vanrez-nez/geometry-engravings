@@ -1,0 +1,122 @@
+import * as THREE from "three";
+import type { MaterialGraphRuntime } from "material-designer-runtime";
+import type { NodeMaterial } from "three/webgpu";
+import {
+  attribute,
+  float,
+  normalMap,
+  texture,
+  uv,
+  vec2,
+  vec3,
+} from "three/tsl";
+import type { HeightFieldPayload } from "@/height-map/height-field";
+import type { SurfaceMapMipLevel } from "@/height-map/surface-maps";
+
+// Three's TSL node types intentionally encode vector widths in large conditional types.
+// This compositor is width-polymorphic (float/vec2/vec3), so keep the local graph values loose.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type NodeValue = any;
+
+export interface HeightMaterialOptions {
+  depth: number;
+  repeatX: number;
+  repeatY: number;
+  textureScale: number;
+}
+
+export interface HeightMaterialTextures {
+  ambientOcclusion: THREE.DataTexture;
+  normal: THREE.DataTexture;
+}
+
+const ENGRAVING_NORMAL_STRENGTH = 2;
+
+export function createHeightMaterialTextures(payload: HeightFieldPayload): HeightMaterialTextures {
+  const ambientOcclusion = mipmappedDataTexture(
+    payload.ambientOcclusionMipmaps,
+    THREE.RedFormat,
+  );
+  const normal = mipmappedDataTexture(payload.normalMipmaps, THREE.RGBAFormat);
+  return { ambientOcclusion, normal };
+}
+
+export function applyHeightMapMaterial(
+  runtime: MaterialGraphRuntime,
+  textures: HeightMaterialTextures,
+  options: HeightMaterialOptions,
+): NodeMaterial {
+  const material = runtime.getNodeMaterial() as NodeMaterial & Record<string, NodeValue>;
+  const repeat = vec2(options.repeatX, options.repeatY);
+  const materialScale = float(options.textureScale);
+  const engravingUv = uv().mul(repeat);
+  const materialUv = engravingUv.mul(materialScale);
+  const channel = (name: Parameters<typeof runtime.surface.getChannelTexture>[0]) => (
+    runtime.surface.getChannelTexture(name)
+  );
+  const sample = (map: THREE.Texture) => texture(map, materialUv);
+
+  const baseColor = channel("baseColor");
+  material.colorNode = baseColor ? sample(baseColor).rgb : null;
+
+  const roughness = channel("roughness");
+  if ("roughnessNode" in material) material.roughnessNode = roughness ? sample(roughness).r : null;
+  const metallic = channel("metallic");
+  if ("metalnessNode" in material) material.metalnessNode = metallic ? sample(metallic).r : null;
+  const emission = channel("emission");
+  if ("emissiveNode" in material) material.emissiveNode = emission ? sample(emission).rgb : null;
+
+  const engravingNormalSample = texture(textures.normal, engravingUv).xyz.mul(2).sub(1);
+  const engravingNormal = vec3(
+    engravingNormalSample.xy.mul(float(Math.max(0.0001, options.depth) * ENGRAVING_NORMAL_STRENGTH)),
+    engravingNormalSample.z,
+  ).normalize();
+  const materialNormalMap = channel("normal");
+  const combinedNormal = materialNormalMap
+    ? vec3(
+      engravingNormal.x.add(sample(materialNormalMap).x.mul(2).sub(1)),
+      engravingNormal.y.add(sample(materialNormalMap).y.mul(2).sub(1)),
+      engravingNormal.z.mul(sample(materialNormalMap).z.mul(2).sub(1)),
+    ).normalize()
+    : engravingNormal;
+  material.normalNode = normalMap(combinedNormal.mul(0.5).add(0.5));
+
+  const engravingAo = texture(textures.ambientOcclusion, engravingUv).r;
+  const materialAo = channel("ambientOcclusion");
+  if ("aoNode" in material) {
+    const graphAo = materialAo ? sample(materialAo).r : float(1);
+    material.aoNode = graphAo.mul(engravingAo).mul(attribute("vertexAo", "float"));
+  }
+  material.needsUpdate = true;
+  return material;
+}
+
+export function disposeHeightMaterialTextures(textures: HeightMaterialTextures | null): void {
+  textures?.ambientOcclusion.dispose();
+  textures?.normal.dispose();
+}
+
+function mipmappedDataTexture(
+  mipmaps: SurfaceMapMipLevel[],
+  format: THREE.PixelFormat,
+): THREE.DataTexture {
+  const base = mipmaps[0];
+  if (!base) throw new Error("Surface map has no mip levels.");
+  const result = new THREE.DataTexture(
+    base.data,
+    base.width,
+    base.height,
+    format,
+    THREE.UnsignedByteType,
+  );
+  result.mipmaps = mipmaps;
+  result.colorSpace = THREE.NoColorSpace;
+  result.wrapS = THREE.RepeatWrapping;
+  result.wrapT = THREE.RepeatWrapping;
+  result.magFilter = THREE.LinearFilter;
+  result.minFilter = THREE.LinearMipmapLinearFilter;
+  result.generateMipmaps = false;
+  result.flipY = true;
+  result.needsUpdate = true;
+  return result;
+}

@@ -50,6 +50,8 @@ export type EngravingShape =
   | PathShape;
 
 export interface PreviewSettings {
+  renderMode: "geometry" | "heightMap";
+  textureScale: number;
   repeatX: number;
   repeatY: number;
   engravingDepth: number;
@@ -101,6 +103,8 @@ export interface CompactEngravingV4 {
   a?: number;
   f?: number;
   p?: {
+    m?: 1;
+    t?: number;
     r?: [number, number];
     d?: number;
     s?: number;

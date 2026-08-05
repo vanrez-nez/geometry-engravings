@@ -529,14 +529,17 @@ function patchedEngraving(engraving: EngravingDocumentV1, patch: Record<string, 
     }
     const preview = patch.preview as Partial<PreviewSettings>;
     const previewAllowed = new Set([
-      "repeatX", "repeatY", "engravingDepth", "slabThickness", "curveTolerance", "wireframe", "lightPosition",
+      "renderMode", "textureScale", "repeatX", "repeatY", "engravingDepth", "slabThickness", "curveTolerance", "wireframe", "lightPosition",
     ]);
     const previewUnknown = Object.keys(preview).filter((key) => !previewAllowed.has(key));
     if (previewUnknown.length > 0) throw new Error(`unknown preview fields: ${previewUnknown.join(", ")}`);
-    for (const key of ["repeatX", "repeatY", "engravingDepth", "slabThickness", "curveTolerance"] as const) {
+    for (const key of ["textureScale", "repeatX", "repeatY", "engravingDepth", "slabThickness", "curveTolerance"] as const) {
       if (preview[key] !== undefined && (typeof preview[key] !== "number" || !Number.isFinite(preview[key]))) {
         throw new Error(`preview.${key} must be a number`);
       }
+    }
+    if (preview.renderMode !== undefined && preview.renderMode !== "geometry" && preview.renderMode !== "heightMap") {
+      throw new Error('preview.renderMode must be "geometry" or "heightMap"');
     }
     if (preview.wireframe !== undefined && typeof preview.wireframe !== "boolean") {
       throw new Error("preview.wireframe must be a boolean");
