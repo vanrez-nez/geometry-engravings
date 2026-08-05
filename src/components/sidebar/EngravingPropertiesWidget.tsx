@@ -88,6 +88,7 @@ export function EngravingPropertiesWidget() {
         {engraving.preview.renderMode === "heightMap" ? <>
           <NumericDragField ariaLabel="Normal strength" fieldLabel="S" label="Normal strength" min={0} max={8} step={.05} value={engraving.preview.normalStrength} onValueChange={(value) => setPreview((preview) => { preview.normalStrength = value; })} {...sceneTransaction} />
           <NumericDragField ariaLabel="Normal radius" fieldLabel="R" label="Normal radius" min={1} max={16} step={1} value={engraving.preview.normalRadius} onValueChange={(value) => setPreview((preview) => { preview.normalRadius = Math.round(value); })} {...sceneTransaction} />
+          <NumericDragField ariaLabel="AO intensity" fieldLabel="AO" label="AO intensity" min={0} max={4} step={.05} value={engraving.preview.aoIntensity} onValueChange={(value) => setPreview((preview) => { preview.aoIntensity = value; })} {...sceneTransaction} />
           <NumericDragField ariaLabel="Texture scale" fieldLabel="T" label="Texture scale" min={.25} max={16} step={.25} value={engraving.preview.textureScale} onValueChange={(value) => setPreview((preview) => { preview.textureScale = value; })} {...sceneTransaction} />
         </> : null}
         <NumericDragField ariaLabel="Slab thickness" fieldLabel="T" label="Slab thickness" min={.01} max={200} step={.05} value={engraving.preview.slabThickness} onValueChange={(value) => setPreview((preview) => { preview.slabThickness = value; })} {...sceneTransaction} />

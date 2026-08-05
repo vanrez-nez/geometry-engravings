@@ -181,6 +181,7 @@ export class EngravingPreview {
       engravingDepth: document.preview.engravingDepth,
       normalStrength: document.preview.normalStrength,
       normalRadius: document.preview.normalRadius,
+      aoIntensity: document.preview.aoIntensity,
       slabThickness: document.preview.slabThickness,
       curveTolerance: document.preview.curveTolerance,
       renderMode: document.preview.renderMode,
@@ -299,6 +300,7 @@ export class EngravingPreview {
       const surfaceWidth = document.width * document.preview.repeatX;
       const surfaceHeight = document.height * document.preview.repeatY;
       const options: HeightMaterialOptions = {
+        aoIntensity: document.preview.aoIntensity,
         normalStrength: document.preview.normalStrength,
         repeatX: document.preview.repeatX,
         repeatY: document.preview.repeatY,

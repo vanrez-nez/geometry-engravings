@@ -19,6 +19,7 @@ import type { SurfaceMapMipLevel } from "@/height-map/surface-maps";
 type NodeValue = any;
 
 export interface HeightMaterialOptions {
+  aoIntensity: number;
   normalStrength: number;
   repeatX: number;
   repeatY: number;
@@ -79,7 +80,11 @@ export function applyHeightMapMaterial(
     : engravingNormal;
   material.normalNode = normalMap(combinedNormal.mul(0.5).add(0.5));
 
-  const engravingAo = texture(textures.ambientOcclusion, engravingUv).r;
+  const engravingAo = float(1).sub(
+    float(1)
+      .sub(texture(textures.ambientOcclusion, engravingUv).r)
+      .mul(float(Math.max(0, options.aoIntensity))),
+  ).saturate();
   const materialAo = channel("ambientOcclusion");
   if ("aoNode" in material) {
     const graphAo = materialAo ? sample(materialAo).r : float(1);

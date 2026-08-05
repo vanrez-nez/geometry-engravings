@@ -54,6 +54,7 @@ export interface PreviewSettings {
   textureScale: number;
   normalStrength: number;
   normalRadius: number;
+  aoIntensity: number;
   repeatX: number;
   repeatY: number;
   engravingDepth: number;
@@ -109,6 +110,7 @@ export interface CompactEngravingV4 {
     t?: number;
     n?: number;
     b?: number;
+    o?: number;
     r?: [number, number];
     d?: number;
     s?: number;
