@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { activeEngraving, cloneDocument, createEngravingDocument, IDENTITY_MATRIX } from "@/model/document";
+import { activeEngraving, activeResolvedEngraving, cloneDocument, createEngravingDocument, IDENTITY_MATRIX } from "@/model/document";
 import { applyPencilStroke } from "@/editor/pencil";
 import { shapeBounds } from "@/geometry/contours";
 import type { EngravingShape } from "@/model/types";
@@ -11,16 +11,18 @@ describe("workspace store", () => {
     useWorkspaceStore.getState().resetPasteSequence();
   });
 
-  it("keeps settings independent for every engraving", () => {
+  it("keeps engraving settings per layer and scene settings per project", () => {
     const store = useWorkspaceStore.getState();
     store.updateActiveEngraving((engraving) => { engraving.width = 32; engraving.levels = 5; });
     const firstIndex = useWorkspaceStore.getState().document.activeEngravingIndex;
     useWorkspaceStore.getState().addEngraving();
-    useWorkspaceStore.getState().updateActiveEngraving((engraving) => { engraving.height = 9; engraving.preview.slabThickness = 4; });
+    useWorkspaceStore.getState().updateActiveEngraving((engraving) => { engraving.height = 9; engraving.repeatX = 6; });
+    useWorkspaceStore.getState().updateDocument((document) => { document.scene.slabThickness = 4; });
     useWorkspaceStore.getState().selectEngraving(firstIndex);
     expect(activeEngraving(useWorkspaceStore.getState().document).width).toBe(32);
     expect(activeEngraving(useWorkspaceStore.getState().document).height).toBe(16);
-    expect(activeEngraving(useWorkspaceStore.getState().document).preview.slabThickness).toBe(2);
+    expect(activeEngraving(useWorkspaceStore.getState().document).repeatX).toBe(3);
+    expect(useWorkspaceStore.getState().document.scene.slabThickness).toBe(4);
   });
 
   it("undoes engraving administration and prevents deleting the final engraving", () => {
@@ -48,7 +50,7 @@ describe("workspace store", () => {
 
   it("records a multi-preview pencil stroke as one undoable operation", () => {
     const store = useWorkspaceStore.getState();
-    const before = cloneDocument(activeEngraving(store.document));
+    const before = cloneDocument(activeResolvedEngraving(store.document));
     store.beginHistoryTransaction("pencil");
     for (const cells of [[{ x: 1, y: 1 }], [{ x: 1, y: 1 }, { x: 2, y: 1 }]]) {
       const draft = cloneDocument(before);

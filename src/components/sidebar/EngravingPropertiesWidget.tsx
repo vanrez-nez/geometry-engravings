@@ -7,7 +7,8 @@ import { Switch } from "@/components/ui/primitives/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/primitives/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/primitives/tabs";
 import { exportResolvedSvg } from "@/export/svg";
-import { activeEngraving, remapLevels } from "@/model/document";
+import { activeEngraving, remapLevels, resolveEngraving } from "@/model/document";
+import type { SceneSettings } from "@/model/types";
 import { useWorkspaceStore } from "@/store/app";
 import { Widget } from "./Widget";
 
@@ -17,13 +18,15 @@ const SCENE_SCOPE = "scene-properties";
 export function EngravingPropertiesWidget() {
   const document = useWorkspaceStore((state) => state.document);
   const engraving = activeEngraving(document);
+  const scene = document.scene;
   const update = useWorkspaceStore((state) => state.updateActiveEngraving);
+  const updateDocument = useWorkspaceStore((state) => state.updateDocument);
   const begin = useWorkspaceStore((state) => state.beginHistoryTransaction);
   const commit = useWorkspaceStore((state) => state.commitHistoryTransaction);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [sizeLockedPairs, setSizeLockedPairs] = useState<LockPair[]>([["x", "y"]]);
   const [repeatLockedPairs, setRepeatLockedPairs] = useState<LockPair[]>([]);
-  const src = useMemo(() => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(exportResolvedSvg(engraving))}`, [engraving]);
+  const src = useMemo(() => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(exportResolvedSvg(resolveEngraving(engraving, scene)))}`, [engraving, scene]);
   const transaction = {
     onFocus: () => begin(SCOPE),
     onBlur: () => commit(SCOPE),
@@ -36,13 +39,13 @@ export function EngravingPropertiesWidget() {
     onInteractionStart: () => begin(SCENE_SCOPE),
     onInteractionEnd: () => commit(SCENE_SCOPE),
   };
-  const setPreview = (mutator: (preview: typeof engraving.preview) => void) => update((draft) => mutator(draft.preview), "skip");
+  const setScene = (mutator: (scene: SceneSettings) => void) => updateDocument((draft) => mutator(draft.scene), "skip");
   return <Widget title="Engraving" contentClassName="grid gap-3">
     <button aria-label="Preview engraving" className="transparent-checker relative aspect-video min-h-32 overflow-hidden rounded-md border border-dashed" onClick={() => setPreviewOpen(true)} type="button"><img alt={`${engraving.name} thumbnail`} className="size-full object-contain" src={src} /></button>
     <Tabs defaultValue="document">
       <TabsList className="w-full">
         <TabsTrigger className="flex-1" value="document">Document</TabsTrigger>
-        <TabsTrigger className="flex-1" value="scene">Scene</TabsTrigger>
+        <TabsTrigger className="flex-1" value="scene">Project Scene</TabsTrigger>
       </TabsList>
       <TabsContent className="grid gap-3" value="document">
         <Point2Input
@@ -63,16 +66,6 @@ export function EngravingPropertiesWidget() {
           <label className="flex items-center justify-between gap-3 text-xs text-muted-foreground"><span>Wrap X</span><Switch aria-label="Wrap X" checked={engraving.wrapX} onCheckedChange={(value) => update((draft) => { draft.wrapX = value; })} size="sm" /></label>
           <label className="flex items-center justify-between gap-3 text-xs text-muted-foreground"><span>Wrap Y</span><Switch aria-label="Wrap Y" checked={engraving.wrapY} onCheckedChange={(value) => update((draft) => { draft.wrapY = value; })} size="sm" /></label>
         </div>
-      </TabsContent>
-      <TabsContent className="grid gap-3" value="scene">
-        <label className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
-          <span>Preview mode</span>
-          <Select value={engraving.preview.renderMode} onValueChange={(value) => setPreview((preview) => { preview.renderMode = value as "geometry" | "heightMap"; })}>
-            <SelectTrigger aria-label="Preview mode" className="w-32 bg-background" size="xs"><SelectValue /></SelectTrigger>
-            <SelectContent><SelectItem value="geometry">Geometry</SelectItem><SelectItem value="heightMap">Normal Map</SelectItem></SelectContent>
-          </Select>
-        </label>
-        <label className="flex items-center justify-between gap-3 text-xs text-muted-foreground"><span>Wireframe</span><Switch aria-label="Wireframe" checked={engraving.preview.wireframe} onCheckedChange={(value) => update((draft) => { draft.preview.wireframe = value; })} size="sm" /></label>
         <Point2Input
           fields={{ x: { min: 1, max: 8, step: 1 }, y: { min: 1, max: 8, step: 1 } }}
           formatValue={(value) => String(Math.round(value))}
@@ -80,26 +73,36 @@ export function EngravingPropertiesWidget() {
           lockedPairs={repeatLockedPairs}
           locks={[{ optional: true, pair: ["x", "y"] }]}
           onLockedPairsChange={setRepeatLockedPairs}
-          onValueChange={(value) => setPreview((preview) => { preview.repeatX = value.x; preview.repeatY = value.y; })}
-          value={{ x: engraving.preview.repeatX, y: engraving.preview.repeatY }}
-          {...sceneTransaction}
+          onValueChange={(value) => update((draft) => { draft.repeatX = value.x; draft.repeatY = value.y; }, "skip")}
+          value={{ x: engraving.repeatX, y: engraving.repeatY }}
+          {...transaction}
         />
-        <NumericDragField ariaLabel="Cut depth" fieldLabel="D" label="Cut depth" min={.001} max={100} step={.05} value={engraving.preview.engravingDepth} onValueChange={(value) => setPreview((preview) => { preview.engravingDepth = value; })} {...sceneTransaction} />
-        {engraving.preview.renderMode === "heightMap" ? <>
-          <NumericDragField ariaLabel="Normal strength" fieldLabel="S" label="Normal strength" min={0} max={8} step={.05} value={engraving.preview.normalStrength} onValueChange={(value) => setPreview((preview) => { preview.normalStrength = value; })} {...sceneTransaction} />
-          <NumericDragField ariaLabel="Normal radius" fieldLabel="R" label="Normal radius" min={1} max={16} step={1} value={engraving.preview.normalRadius} onValueChange={(value) => setPreview((preview) => { preview.normalRadius = Math.round(value); })} {...sceneTransaction} />
-          <NumericDragField ariaLabel="AO intensity" fieldLabel="AO" label="AO intensity" min={0} max={4} step={.05} value={engraving.preview.aoIntensity} onValueChange={(value) => setPreview((preview) => { preview.aoIntensity = value; })} {...sceneTransaction} />
-          <NumericDragField ariaLabel="Texture scale" fieldLabel="T" label="Texture scale" min={.25} max={16} step={.25} value={engraving.preview.textureScale} onValueChange={(value) => setPreview((preview) => { preview.textureScale = value; })} {...sceneTransaction} />
-          <NumericDragField ariaLabel="Pixel corner radius" fieldLabel="R" label="Pixel corner radius" min={0} max={.5} step={.01} value={engraving.preview.pixelCornerRadius} onValueChange={(value) => setPreview((preview) => { preview.pixelCornerRadius = value; })} {...sceneTransaction} />
+      </TabsContent>
+      <TabsContent className="grid gap-3" value="scene">
+        <label className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+          <span>Preview mode</span>
+          <Select value={scene.renderMode} onValueChange={(value) => setScene((draft) => { draft.renderMode = value as "geometry" | "heightMap"; })}>
+            <SelectTrigger aria-label="Preview mode" className="w-32 bg-background" size="xs"><SelectValue /></SelectTrigger>
+            <SelectContent><SelectItem value="geometry">Geometry</SelectItem><SelectItem value="heightMap">Normal Map</SelectItem></SelectContent>
+          </Select>
+        </label>
+        <label className="flex items-center justify-between gap-3 text-xs text-muted-foreground"><span>Wireframe</span><Switch aria-label="Wireframe" checked={scene.wireframe} onCheckedChange={(value) => setScene((draft) => { draft.wireframe = value; })} size="sm" /></label>
+        <NumericDragField ariaLabel="Cut depth" fieldLabel="D" label="Cut depth" min={.001} max={100} step={.05} value={scene.engravingDepth} onValueChange={(value) => setScene((draft) => { draft.engravingDepth = value; })} {...sceneTransaction} />
+        {scene.renderMode === "heightMap" ? <>
+          <NumericDragField ariaLabel="Normal strength" fieldLabel="S" label="Normal strength" min={0} max={8} step={.05} value={scene.normalStrength} onValueChange={(value) => setScene((draft) => { draft.normalStrength = value; })} {...sceneTransaction} />
+          <NumericDragField ariaLabel="Normal radius" fieldLabel="R" label="Normal radius" min={1} max={16} step={1} value={scene.normalRadius} onValueChange={(value) => setScene((draft) => { draft.normalRadius = Math.round(value); })} {...sceneTransaction} />
+          <NumericDragField ariaLabel="AO intensity" fieldLabel="AO" label="AO intensity" min={0} max={4} step={.05} value={scene.aoIntensity} onValueChange={(value) => setScene((draft) => { draft.aoIntensity = value; })} {...sceneTransaction} />
+          <NumericDragField ariaLabel="Texture scale" fieldLabel="T" label="Texture scale" min={.25} max={16} step={.25} value={scene.textureScale} onValueChange={(value) => setScene((draft) => { draft.textureScale = value; })} {...sceneTransaction} />
+          <NumericDragField ariaLabel="Pixel corner radius" fieldLabel="R" label="Pixel corner radius" min={0} max={.5} step={.01} value={scene.pixelCornerRadius} onValueChange={(value) => setScene((draft) => { draft.pixelCornerRadius = value; })} {...sceneTransaction} />
         </> : null}
-        <NumericDragField ariaLabel="Slab thickness" fieldLabel="T" label="Slab thickness" min={.01} max={200} step={.05} value={engraving.preview.slabThickness} onValueChange={(value) => setPreview((preview) => { preview.slabThickness = value; })} {...sceneTransaction} />
-        <NumericDragField ariaLabel="Curve tolerance" fieldLabel="T" label="Curve tolerance" min={.005} max={1} step={.005} value={engraving.preview.curveTolerance} onValueChange={(value) => setPreview((preview) => { preview.curveTolerance = value; })} {...sceneTransaction} />
+        <NumericDragField ariaLabel="Slab thickness" fieldLabel="T" label="Slab thickness" min={.01} max={200} step={.05} value={scene.slabThickness} onValueChange={(value) => setScene((draft) => { draft.slabThickness = value; })} {...sceneTransaction} />
+        <NumericDragField ariaLabel="Curve tolerance" fieldLabel="T" label="Curve tolerance" min={.005} max={1} step={.005} value={scene.curveTolerance} onValueChange={(value) => setScene((draft) => { draft.curveTolerance = value; })} {...sceneTransaction} />
         <Point3Input
           fields={{ x: { min: -100, max: 100, step: 1 }, y: { min: -100, max: 100, step: 1 }, z: { min: -100, max: 100, step: 1 } }}
           label="Light position"
           layout="inline-stacked"
-          onValueChange={(value) => setPreview((preview) => { preview.lightPosition.x = value.x; preview.lightPosition.y = value.y; preview.lightPosition.z = value.z; })}
-          value={engraving.preview.lightPosition}
+          onValueChange={(value) => setScene((draft) => { draft.lightPosition.x = value.x; draft.lightPosition.y = value.y; draft.lightPosition.z = value.z; })}
+          value={scene.lightPosition}
           {...sceneTransaction}
         />
       </TabsContent>

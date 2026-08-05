@@ -1,5 +1,5 @@
 import { pointInMultiPolygon, resolveBaseThresholds } from "@/geometry/contours";
-import { cloneEngravingDocument, encodeCompactDocument } from "@/model/document";
+import { cloneEngravingDocument, encodeCompactDocument, resolveEngraving } from "@/model/document";
 import type { CompactEngravingDocumentV4, EngravingDocumentV1, EngravingDocumentV4 } from "@/model/types";
 
 import { downloadText } from "./svg";
@@ -101,7 +101,7 @@ export function buildOptimizedDocumentExport(
       width: engraving.width,
       height: engraving.height,
       levels: engraving.levels,
-      data: bytesToBase64(packDepthValues(resolvedCellDepths(engraving), engraving.levels)),
+      data: bytesToBase64(packDepthValues(resolvedCellDepths(resolveEngraving(engraving, document.scene)), engraving.levels)),
     };
   });
 

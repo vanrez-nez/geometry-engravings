@@ -7,7 +7,7 @@ import {
   readShapeClipboardData,
   writeShapeClipboardData,
 } from "@/editor/shape-clipboard";
-import { activeEngraving, cloneDocument, depthGray } from "@/model/document";
+import { activeEngraving, activeResolvedEngraving, cloneDocument, depthGray } from "@/model/document";
 import type { EditorTool } from "@/model/types";
 import { useWorkspaceStore } from "@/store/app";
 import { FloatingActionPanel } from "./FloatingActionPanel";
@@ -25,14 +25,19 @@ const tools: Array<{ id: EditorTool; label: string; icon: typeof MousePointer2 }
 
 function createBinding(): SvgEditorStore {
   return {
-    get value() { return activeEngraving(useWorkspaceStore.getState().document); },
+    get value() { return activeResolvedEngraving(useWorkspaceStore.getState().document); },
     subscribe(listener) {
-      listener(activeEngraving(useWorkspaceStore.getState().document));
+      listener(activeResolvedEngraving(useWorkspaceStore.getState().document));
       return useWorkspaceStore.subscribe((state, previous) => {
-        if (state.document !== previous.document) listener(activeEngraving(state.document));
+        if (state.document !== previous.document) listener(activeResolvedEngraving(state.document));
       });
     },
-    update(mutator) { useWorkspaceStore.getState().updateActiveEngraving(mutator); },
+    update(mutator) {
+      const store = useWorkspaceStore.getState();
+      const resolved = activeResolvedEngraving(store.document);
+      mutator(resolved);
+      store.replaceActiveEngraving(resolved);
+    },
     preview(engraving) {
       const store = useWorkspaceStore.getState();
       if (!store.historyTransaction) store.beginHistoryTransaction(GESTURE_SCOPE);

@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/primitives/button";
 import { Input } from "@/components/ui/primitives/input";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/primitives/context-menu";
 import { cn } from "@/lib/utils";
-import type { EngravingDocumentV1 } from "@/model/types";
+import type { Engraving } from "@/model/types";
 import { useWorkspaceStore } from "@/store/app";
 import { Widget } from "./Widget";
 
@@ -16,7 +16,7 @@ const DRAG_TYPE = "engraving";
 type DragData = { type: typeof DRAG_TYPE; index: number };
 function isDragData(data: Record<string, unknown>): data is DragData { return data.type === DRAG_TYPE && typeof data.index === "number"; }
 
-function EngravingRow({ engraving, index, selected, canDelete }: { engraving: EngravingDocumentV1; index: number; selected: boolean; canDelete: boolean }) {
+function EngravingRow({ engraving, index, selected, canDelete }: { engraving: Engraving; index: number; selected: boolean; canDelete: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [editing, setEditing] = useState(false);

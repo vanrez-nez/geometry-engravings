@@ -1,22 +1,25 @@
 import { multiPolygonArea, shapeToPolygon } from "@/geometry/contours";
 import {
   activeEngraving,
-  clampDocument,
+  clampEngraving,
+  clampSceneSettings,
   cloneEngravingDocument,
-  createDocument,
+  createEngraving,
   createStableId,
   encodeCompactDocument,
   IDENTITY_MATRIX,
   isShape,
   migrateEngravingDocument,
   remapLevels,
+  resolveEngraving,
   shapeUsesSnappedUnits,
 } from "@/model/document";
 import type {
+  Engraving,
   EngravingDocumentV1,
   EngravingDocumentV4,
   EngravingShape,
-  PreviewSettings,
+  SceneSettings,
 } from "@/model/types";
 import type { EngravingPreview } from "@/scene/main";
 import { exportResolvedSvg } from "@/export/svg";
@@ -153,7 +156,7 @@ export function createMcpApi(deps: McpApiDeps): McpApi {
       return {
         engravingIndex,
         height: engraving.height,
-        svg: exportResolvedSvg(engraving),
+        svg: exportResolvedSvg(resolveEngraving(engraving, document.scene)),
         width: engraving.width,
       };
     },
@@ -205,7 +208,7 @@ export function createMcpApi(deps: McpApiDeps): McpApi {
 
     add_engraving: async (params) => {
       const name = optionalTrimmedString(params, "name", 80) ?? nextEngravingName(currentDocument());
-      const engraving = createDocument(name);
+      const engraving = createEngraving(name);
       return mutating(`before add_engraving:${name}`, () => {
         useWorkspaceStore.getState().updateDocument((document) => {
           document.engravings.push(engraving);
@@ -228,6 +231,15 @@ export function createMcpApi(deps: McpApiDeps): McpApi {
         });
         setFeedback(`Updated ${updated.name}.`);
         return { engravingIndex, engraving: structuredClone(updated) };
+      });
+    },
+
+    update_scene: async (params) => {
+      const scene = patchedScene(currentDocument().scene, requireObject(params, "patch"));
+      return mutating("before update_scene", () => {
+        useWorkspaceStore.getState().updateDocument((document) => { document.scene = scene; });
+        setFeedback("Updated project scene.", useWorkspaceStore.getState().selectedShapeIndices);
+        return { scene: structuredClone(scene) };
       });
     },
 
@@ -274,7 +286,7 @@ export function createMcpApi(deps: McpApiDeps): McpApi {
       if (!Array.isArray(params.shapes) || params.shapes.length === 0) {
         throw new Error("shapes must be a non-empty array");
       }
-      const shapes = params.shapes.map((shape) => normalizeNewShape(shape, engraving));
+      const shapes = params.shapes.map((shape) => normalizeNewShape(shape, engraving, document.scene.curveTolerance));
       const startIndex = engraving.shapes.length;
       const shapeIndices = shapes.map((_, index) => startIndex + index);
       return mutating(`before add_shapes:${shapes.length}`, () => {
@@ -294,7 +306,7 @@ export function createMcpApi(deps: McpApiDeps): McpApi {
       const engraving = document.engravings[engravingIndex]!;
       const shapeIndex = resolveShapeIndex(engraving, requireIndex(params, "shapeIndex"));
       const existing = engraving.shapes[shapeIndex]!;
-      const updated = patchedShape(existing, requireObject(params, "patch"), engraving);
+      const updated = patchedShape(existing, requireObject(params, "patch"), engraving, document.scene.curveTolerance);
       return mutating(`before update_shape:${shapeIndex}`, () => {
         useWorkspaceStore.getState().updateDocument((draft) => {
           draft.engravings[engravingIndex]!.shapes[shapeIndex] = structuredClone(updated);
@@ -407,10 +419,10 @@ export function createMcpApi(deps: McpApiDeps): McpApi {
       const document = currentDocument();
       const engravingIndex = resolveEngravingIndex(document, optionalIndex(params, "engravingIndex"));
       const engraving = document.engravings[engravingIndex]!;
-      const repeatX = optionalInteger(params, "repeatX", 1, 8) ?? engraving.preview.repeatX;
-      const repeatY = optionalInteger(params, "repeatY", 1, 8) ?? engraving.preview.repeatY;
+      const repeatX = optionalInteger(params, "repeatX", 1, 8) ?? engraving.repeatX;
+      const repeatY = optionalInteger(params, "repeatY", 1, 8) ?? engraving.repeatY;
       const maxDim = optionalInteger(params, "maxDim", 64, MAX_IMAGE_DIMENSION) ?? 768;
-      return renderResolvedPreview(engraving, repeatX, repeatY, maxDim);
+      return renderResolvedPreview(resolveEngraving(engraving, document.scene), repeatX, repeatY, maxDim);
     },
 
     get_render: async (params) => {
@@ -434,19 +446,19 @@ export function validateDocument(raw: unknown, title?: string): EngravingDocumen
   const document = migrateEngravingDocument(raw, title);
   if (title) document.metadata.title = title.trim().slice(0, 50) || document.metadata.title;
   for (const [engravingIndex, engraving] of document.engravings.entries()) {
-    validateEngraving(engraving, engravingIndex);
+    validateEngraving(engraving, engravingIndex, document.scene.curveTolerance);
   }
   resolveEngravingIndex(document, document.activeEngravingIndex);
   return document;
 }
 
-function validateEngraving(engraving: EngravingDocumentV1, engravingIndex = 0): void {
+function validateEngraving(engraving: Engraving, engravingIndex = 0, curveTolerance = 0.05): void {
   for (const [shapeIndex, shape] of engraving.shapes.entries()) {
-    validateShape(shape, engraving, engravingIndex, shapeIndex);
+    validateShape(shape, engraving, curveTolerance, engravingIndex, shapeIndex);
   }
 }
 
-function validateShape(shape: EngravingShape, engraving: EngravingDocumentV1, engravingIndex = 0, shapeIndex = 0): void {
+function validateShape(shape: EngravingShape, engraving: Engraving, curveTolerance: number, engravingIndex = 0, shapeIndex = 0): void {
   const location = `shape ${shapeIndex} in engraving ${engravingIndex}`;
   if (!isShape(shape)) throw new Error("invalid shape payload");
   if (!Number.isInteger(shape.level) || shape.level < 1 || shape.level >= engraving.levels) {
@@ -461,13 +473,13 @@ function validateShape(shape: EngravingShape, engraving: EngravingDocumentV1, en
   if (!shapeUsesSnappedUnits(shape)) {
     throw new Error(`${location} must use integer grid placements`);
   }
-  const polygon = shapeToPolygon(shape, engraving.preview.curveTolerance);
+  const polygon = shapeToPolygon(shape, curveTolerance);
   if (polygon.length === 0 || multiPolygonArea([polygon]) <= 1e-12) {
     throw new Error(`${location} is degenerate`);
   }
 }
 
-function normalizeNewShape(raw: unknown, engraving: EngravingDocumentV1): EngravingShape {
+function normalizeNewShape(raw: unknown, engraving: Engraving, curveTolerance: number): EngravingShape {
   if (!raw || typeof raw !== "object") throw new Error("each shape must be an object");
   const candidate = structuredClone(raw) as Partial<EngravingShape> & Record<string, unknown>;
   if ("id" in candidate) throw new Error("shape id is obsolete; shapes are addressed by shapeIndex");
@@ -475,11 +487,11 @@ function normalizeNewShape(raw: unknown, engraving: EngravingDocumentV1): Engrav
   candidate.transform = candidate.transform ?? IDENTITY_MATRIX;
   candidate.holes = candidate.holes ?? [];
   if (!isShape(candidate)) throw new Error(`invalid ${String(candidate.type ?? "shape")} payload`);
-  validateShape(candidate, engraving);
+  validateShape(candidate, engraving, curveTolerance);
   return candidate;
 }
 
-function patchedShape(existing: EngravingShape, patch: Record<string, unknown>, engraving: EngravingDocumentV1): EngravingShape {
+function patchedShape(existing: EngravingShape, patch: Record<string, unknown>, engraving: Engraving, curveTolerance: number): EngravingShape {
   if ("id" in patch) throw new Error("shape id is obsolete; shapes are addressed by shapeIndex");
   if ("type" in patch && patch.type !== existing.type) throw new Error("shape type cannot be changed");
   const common = ["type", "level", "transform", "holes"];
@@ -494,13 +506,13 @@ function patchedShape(existing: EngravingShape, patch: Record<string, unknown>, 
   if (unknown.length > 0) throw new Error(`unknown shape patch fields: ${unknown.join(", ")}`);
   const merged = { ...structuredClone(existing), ...structuredClone(patch), type: existing.type };
   if (!isShape(merged)) throw new Error("shape patch produced an invalid shape");
-  validateShape(merged, engraving);
+  validateShape(merged, engraving, curveTolerance);
   return merged;
 }
 
-function patchedEngraving(engraving: EngravingDocumentV1, patch: Record<string, unknown>): EngravingDocumentV1 {
+function patchedEngraving(engraving: Engraving, patch: Record<string, unknown>): Engraving {
   const allowed = new Set([
-    "name", "width", "height", "levels", "activeLevel", "showGrid", "invert", "wrapX", "wrapY", "preview",
+    "name", "width", "height", "levels", "activeLevel", "showGrid", "invert", "wrapX", "wrapY", "repeatX", "repeatY",
   ]);
   const unknown = Object.keys(patch).filter((key) => !allowed.has(key));
   if (unknown.length > 0) throw new Error(`unknown engraving patch fields: ${unknown.join(", ")}`);
@@ -513,7 +525,7 @@ function patchedEngraving(engraving: EngravingDocumentV1, patch: Record<string, 
     if (typeof patch.name !== "string" || !patch.name.trim()) throw new Error("name must be a non-empty string");
     updated.name = patch.name;
   }
-  for (const key of ["width", "height", "activeLevel"] as const) {
+  for (const key of ["width", "height", "activeLevel", "repeatX", "repeatY"] as const) {
     if (patch[key] === undefined) continue;
     if (typeof patch[key] !== "number" || !Number.isFinite(patch[key])) throw new Error(`${key} must be a number`);
     updated[key] = patch[key];
@@ -523,49 +535,47 @@ function patchedEngraving(engraving: EngravingDocumentV1, patch: Record<string, 
     if (typeof patch[key] !== "boolean") throw new Error(`${key} must be a boolean`);
     updated[key] = patch[key];
   }
-  if (patch.preview !== undefined) {
-    if (!patch.preview || typeof patch.preview !== "object" || Array.isArray(patch.preview)) {
-      throw new Error("preview must be an object");
+  return clampEngraving(updated);
+}
+
+function patchedScene(scene: SceneSettings, patch: Record<string, unknown>): SceneSettings {
+  const allowed = new Set([
+    "renderMode", "textureScale", "normalStrength", "normalRadius", "aoIntensity",
+    "pixelCornerRadius", "engravingDepth", "slabThickness", "curveTolerance",
+    "wireframe", "lightPosition",
+  ]);
+  const unknown = Object.keys(patch).filter((key) => !allowed.has(key));
+  if (unknown.length > 0) throw new Error(`unknown scene patch fields: ${unknown.join(", ")}`);
+  for (const key of [
+    "textureScale", "normalStrength", "normalRadius", "aoIntensity", "pixelCornerRadius",
+    "engravingDepth", "slabThickness", "curveTolerance",
+  ] as const) {
+    if (patch[key] !== undefined && (typeof patch[key] !== "number" || !Number.isFinite(patch[key]))) {
+      throw new Error(`scene.${key} must be a number`);
     }
-    const preview = patch.preview as Partial<PreviewSettings>;
-    const previewAllowed = new Set([
-      "renderMode", "textureScale", "normalStrength", "normalRadius", "aoIntensity", "pixelCornerRadius", "repeatX", "repeatY", "engravingDepth", "slabThickness", "curveTolerance", "wireframe", "lightPosition",
-    ]);
-    const previewUnknown = Object.keys(preview).filter((key) => !previewAllowed.has(key));
-    if (previewUnknown.length > 0) throw new Error(`unknown preview fields: ${previewUnknown.join(", ")}`);
-    for (const key of ["textureScale", "normalStrength", "normalRadius", "aoIntensity", "pixelCornerRadius", "repeatX", "repeatY", "engravingDepth", "slabThickness", "curveTolerance"] as const) {
-      if (preview[key] !== undefined && (typeof preview[key] !== "number" || !Number.isFinite(preview[key]))) {
-        throw new Error(`preview.${key} must be a number`);
-      }
-    }
-    if (preview.renderMode !== undefined && preview.renderMode !== "geometry" && preview.renderMode !== "heightMap") {
-      throw new Error('preview.renderMode must be "geometry" or "heightMap"');
-    }
-    if (preview.wireframe !== undefined && typeof preview.wireframe !== "boolean") {
-      throw new Error("preview.wireframe must be a boolean");
-    }
-    if (preview.lightPosition !== undefined) {
-      if (!preview.lightPosition || typeof preview.lightPosition !== "object" || Array.isArray(preview.lightPosition)) {
-        throw new Error("preview.lightPosition must be an object");
-      }
-      const light = preview.lightPosition as Partial<PreviewSettings["lightPosition"]>;
-      const lightUnknown = Object.keys(light).filter((key) => !["x", "y", "z"].includes(key));
-      if (lightUnknown.length > 0) throw new Error(`unknown light position fields: ${lightUnknown.join(", ")}`);
-      for (const key of ["x", "y", "z"] as const) {
-        if (light[key] !== undefined && (typeof light[key] !== "number" || !Number.isFinite(light[key]))) {
-          throw new Error(`preview.lightPosition.${key} must be a number`);
-        }
-      }
-    }
-    updated.preview = {
-      ...updated.preview,
-      ...preview,
-      lightPosition: { ...updated.preview.lightPosition, ...(preview.lightPosition ?? {}) },
-    };
   }
-  clampDocument(updated);
-  validateEngraving(updated);
-  return updated;
+  if (patch.renderMode !== undefined && patch.renderMode !== "geometry" && patch.renderMode !== "heightMap") {
+    throw new Error('scene.renderMode must be "geometry" or "heightMap"');
+  }
+  if (patch.wireframe !== undefined && typeof patch.wireframe !== "boolean") {
+    throw new Error("scene.wireframe must be a boolean");
+  }
+  let lightPosition = scene.lightPosition;
+  if (patch.lightPosition !== undefined) {
+    if (!patch.lightPosition || typeof patch.lightPosition !== "object" || Array.isArray(patch.lightPosition)) {
+      throw new Error("scene.lightPosition must be an object");
+    }
+    const light = patch.lightPosition as Partial<SceneSettings["lightPosition"]>;
+    const lightUnknown = Object.keys(light).filter((key) => !["x", "y", "z"].includes(key));
+    if (lightUnknown.length > 0) throw new Error(`unknown light position fields: ${lightUnknown.join(", ")}`);
+    for (const key of ["x", "y", "z"] as const) {
+      if (light[key] !== undefined && (typeof light[key] !== "number" || !Number.isFinite(light[key]))) {
+        throw new Error(`scene.lightPosition.${key} must be a number`);
+      }
+    }
+    lightPosition = { ...scene.lightPosition, ...light };
+  }
+  return clampSceneSettings({ ...scene, ...patch, lightPosition } as SceneSettings);
 }
 
 function resolveEngravingIndex(document: EngravingDocumentV4, index?: number): number {
@@ -576,7 +586,7 @@ function resolveEngravingIndex(document: EngravingDocumentV4, index?: number): n
   return resolved;
 }
 
-function resolveShapeIndex(engraving: EngravingDocumentV1, index: number): number {
+function resolveShapeIndex(engraving: Engraving, index: number): number {
   if (!Number.isInteger(index) || index < 0 || index >= engraving.shapes.length) {
     throw new Error(`shapeIndex must be an integer from 0 to ${engraving.shapes.length - 1}`);
   }

@@ -49,15 +49,13 @@ export type EngravingShape =
   | PolygonShape
   | PathShape;
 
-export interface PreviewSettings {
+export interface SceneSettings {
   renderMode: "geometry" | "heightMap";
   textureScale: number;
   normalStrength: number;
   normalRadius: number;
   aoIntensity: number;
   pixelCornerRadius: number;
-  repeatX: number;
-  repeatY: number;
   engravingDepth: number;
   slabThickness: number;
   curveTolerance: number;
@@ -79,8 +77,9 @@ export interface Engraving {
   invert: boolean;
   wrapX: boolean;
   wrapY: boolean;
+  repeatX: number;
+  repeatY: number;
   shapes: EngravingShape[];
-  preview: PreviewSettings;
 }
 
 export interface EngravingDocumentV4 {
@@ -88,13 +87,15 @@ export interface EngravingDocumentV4 {
   metadata: {
     title: string;
   };
+  scene: SceneSettings;
   activeEngravingIndex: number;
   engravings: Engraving[];
 }
 
 // Compatibility aliases keep geometry modules focused on engraving behavior while the
 // persisted/document boundary moves to v4.
-export type EngravingDocumentV1 = Engraving;
+export type PreviewSettings = SceneSettings & { repeatX: number; repeatY: number };
+export type EngravingDocumentV1 = Engraving & { preview: PreviewSettings };
 export type EngravingV1 = Engraving;
 
 export type CompactContourV4 = number[];
@@ -106,6 +107,8 @@ export interface CompactEngravingV4 {
   l?: number;
   a?: number;
   f?: number;
+  r?: [number, number];
+  /** Legacy per-engraving scene payload, accepted during migration only. */
   p?: {
     m?: 1;
     t?: number;
@@ -127,6 +130,7 @@ export interface CompactEngravingDocumentV4 {
   v: 4;
   t?: string;
   a?: number;
+  p?: Omit<NonNullable<CompactEngravingV4["p"]>, "r">;
   e: CompactEngravingV4[];
 }
 

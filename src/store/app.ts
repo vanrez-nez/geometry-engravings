@@ -2,10 +2,10 @@ import { create } from "zustand";
 
 import {
   activeEngraving,
+  clampEngraving,
   clampEngravingDocument,
-  cloneDocument,
   cloneEngravingDocument,
-  createDocument,
+  createEngraving,
   createEngravingDocument,
   multiplyMatrices,
   remapLevels,
@@ -13,7 +13,7 @@ import {
   translateShape,
 } from "@/model/document";
 import { shapeBounds } from "@/geometry/contours";
-import type { EditorTool, EngravingDocumentV1, EngravingDocumentV4, EngravingShape } from "@/model/types";
+import type { EditorTool, Engraving, EngravingDocumentV1, EngravingDocumentV4, EngravingShape } from "@/model/types";
 
 type HistorySnapshot = {
   document: EngravingDocumentV4;
@@ -57,7 +57,7 @@ interface WorkspaceStore {
   selectAllShapes: () => void;
   setSelectedShapeIndices: (indices: number[]) => void;
   undoHistory: () => void;
-  updateActiveEngraving: (mutator: (draft: EngravingDocumentV1) => void, history?: HistoryMode) => void;
+  updateActiveEngraving: (mutator: (draft: Engraving) => void, history?: HistoryMode) => void;
   updateDocument: (mutator: (draft: EngravingDocumentV4) => void, history?: HistoryMode) => void;
 }
 
@@ -111,7 +111,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
   selectedShapeIndices: [],
   addEngraving: () => set((state) => {
     const document = cloneEngravingDocument(state.document);
-    const engraving = createDocument(nextEngravingName(document));
+    const engraving = createEngraving(nextEngravingName(document));
     document.engravings.push(engraving);
     document.activeEngravingIndex = document.engravings.length - 1;
     return { ...documentPatch(state, document, "checkpoint"), selectedShapeIndices: [] };
@@ -159,7 +159,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
     const selectedIndices = new Set(state.selectedShapeIndices);
     const shapes = engraving.shapes.filter((_, index) => selectedIndices.has(index));
     if (shapes.length === 0) return state;
-    const bounds = shapes.map((shape) => shapeBounds(shape, engraving.preview.curveTolerance));
+    const bounds = shapes.map((shape) => shapeBounds(shape, document.scene.curveTolerance));
     const minX = Math.min(...bounds.map((value) => value.minX));
     const minY = Math.min(...bounds.map((value) => value.minY));
     const maxX = Math.max(...bounds.map((value) => value.maxX));
@@ -236,7 +236,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
     const document = cloneEngravingDocument(state.document);
     const index = document.activeEngravingIndex;
     if (index < 0) return state;
-    document.engravings[index] = cloneDocument(engraving);
+    document.engravings[index] = clampEngraving(structuredClone(engraving) as Engraving);
     return documentPatch(state, document, history);
   }),
   resetPasteSequence: () => set({ pasteCount: 0 }),

@@ -3,6 +3,7 @@ import {
   applyMatrix,
   clampDocument,
   createDocument,
+  createEngraving,
   createEngravingDocument,
   depthGray,
   encodeCompactDocument,
@@ -144,12 +145,33 @@ describe("engraving document", () => {
       v: 4,
       e: [{ s: [16, 16], p: { q: [0.3, 8, 0.2, 3] } }],
     }));
-    expect(parsed.engravings[0]!.preview.pixelCornerRadius).toBe(0.3);
+    expect(parsed.scene.pixelCornerRadius).toBe(0.3);
+    expect(parsed.engravings[0]).not.toHaveProperty("preview");
+  });
+
+  it("migrates per-engraving previews to one project scene while retaining each repeat", () => {
+    const first = createDocument("First");
+    first.preview.normalStrength = 2;
+    first.preview.repeatX = 4;
+    const second = createDocument("Second");
+    second.preview.normalStrength = 5;
+    second.preview.repeatX = 6;
+
+    const parsed = parseEngravingDocument(JSON.stringify({
+      version: 4,
+      metadata: { title: "Legacy scene ownership" },
+      activeEngravingIndex: 1,
+      engravings: [first, second],
+    }));
+
+    expect(parsed.scene.normalStrength).toBe(5);
+    expect(parsed.engravings.map((engraving) => engraving.repeatX)).toEqual([4, 6]);
+    expect(parsed.engravings.every((engraving) => !("preview" in engraving))).toBe(true);
   });
 
   it("round-trips named multi-engraving v4 documents", () => {
     const document = createEngravingDocument("Border collection");
-    document.engravings.push(createDocument("Second tile"));
+    document.engravings.push(createEngraving("Second tile"));
     const parsed = parseEngravingDocument(JSON.stringify(document));
     expect(parsed.version).toBe(4);
     expect(parsed.metadata.title).toBe("Border collection");
@@ -187,14 +209,14 @@ describe("engraving document", () => {
     engraving.showGrid = false;
     engraving.invert = true;
     engraving.wrapX = false;
-    engraving.preview.repeatX = 2;
-    engraving.preview.engravingDepth = 0.75;
-    engraving.preview.renderMode = "heightMap";
-    engraving.preview.textureScale = 2.5;
-    engraving.preview.normalStrength = 1.75;
-    engraving.preview.normalRadius = 3;
-    engraving.preview.aoIntensity = 1.5;
-    engraving.preview.pixelCornerRadius = 0.35;
+    engraving.repeatX = 2;
+    document.scene.engravingDepth = 0.75;
+    document.scene.renderMode = "heightMap";
+    document.scene.textureScale = 2.5;
+    document.scene.normalStrength = 1.75;
+    document.scene.normalRadius = 3;
+    document.scene.aoIntensity = 1.5;
+    document.scene.pixelCornerRadius = 0.35;
     const hole = makeContour([[1, 1], [2, 1], [1, 2]]);
     engraving.shapes = [
       { type: "rectangle", level: 1, transform: [1, 0, 0, 1, 2, 3], holes: [hole], x: 0, y: 0, width: 4, height: 4 },

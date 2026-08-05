@@ -90,7 +90,7 @@ describe("optimized document export", () => {
     first.width = 2;
     first.height = 1;
     first.showGrid = false;
-    first.preview.wireframe = true;
+    document.scene.wireframe = true;
 
     const optimized = buildOptimizedDocumentExport(document);
     expect(optimized).toEqual({

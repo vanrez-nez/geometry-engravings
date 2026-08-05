@@ -62,8 +62,13 @@ const tools = [
   { name: "add_engraving", description: "Add and activate a blank engraving. Auto-snapshots first.", inputSchema: OBJ({ name: STRING }) },
   {
     name: "update_engraving",
-    description: "Patch engraving dimensions, levels, grid/wrap/invert, or preview settings. Activates the target and auto-snapshots first.",
+    description: "Patch engraving dimensions, levels, grid/wrap/invert, or per-engraving repeat. Activates the target and auto-snapshots first.",
     inputSchema: OBJ({ ...targetEngraving, patch: { type: "object" } }, ["patch"]),
+  },
+  {
+    name: "update_scene",
+    description: "Patch the project-wide render scene shared by every engraving. Auto-snapshots first.",
+    inputSchema: OBJ({ patch: { type: "object" } }, ["patch"]),
   },
   { name: "remove_engraving", description: "Remove an engraving except the final one. Auto-snapshots first.", inputSchema: OBJ({ engravingIndex: INDEX }, ["engravingIndex"]) },
   { name: "select_engraving", description: "Activate an engraving in the live UI. Auto-snapshots first.", inputSchema: OBJ({ engravingIndex: INDEX }, ["engravingIndex"]) },
@@ -101,7 +106,7 @@ const tools = [
   { name: "open_version", description: "Save the current entry and open a saved library version. The current live document is safety-snapshotted first.", inputSchema: OBJ({ id: STABLE_ID }, ["id"]) },
   {
     name: "get_2d_preview",
-    description: "Render exact resolved depth bands to a PNG. Repeats default to the engraving's preview settings.",
+    description: "Render exact resolved depth bands to a PNG. Repeats default to the engraving's own repeat settings.",
     inputSchema: OBJ({ ...targetEngraving, repeatX: { type: "integer", minimum: 1, maximum: 8 }, repeatY: { type: "integer", minimum: 1, maximum: 8 }, maxDim: imageOptions.maxDim }),
   },
   {
