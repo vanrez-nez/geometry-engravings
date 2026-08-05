@@ -5,6 +5,7 @@ import {
   attribute,
   float,
   normalMap,
+  smoothstep,
   texture,
   uv,
   vec2,
@@ -22,7 +23,9 @@ const AO_COLOR_INFLUENCE = 0.35;
 
 export interface HeightMaterialOptions {
   aoIntensity: number;
+  engravingAspect: number;
   normalStrength: number;
+  moistureLevel: number;
   repeatX: number;
   repeatY: number;
   textureScale: number;
@@ -30,6 +33,7 @@ export interface HeightMaterialOptions {
 
 export interface HeightMaterialTextures {
   ambientOcclusion: THREE.DataTexture;
+  moistureAccumulation: THREE.DataTexture;
   normal: THREE.DataTexture;
 }
 
@@ -39,13 +43,18 @@ export function createHeightMaterialTextures(payload: HeightFieldPayload): Heigh
     THREE.RedFormat,
   );
   const normal = mipmappedDataTexture(payload.normalMipmaps, THREE.RGBAFormat);
-  return { ambientOcclusion, normal };
+  const moistureAccumulation = mipmappedDataTexture(
+    payload.moistureAccumulationMipmaps,
+    THREE.RedFormat,
+  );
+  return { ambientOcclusion, moistureAccumulation, normal };
 }
 
 export function applyHeightMapMaterial(
   runtime: MaterialGraphRuntime,
   textures: HeightMaterialTextures,
   options: HeightMaterialOptions,
+  moistureNoise: THREE.Texture,
 ): NodeMaterial {
   const material = runtime.getNodeMaterial() as NodeMaterial & Record<string, NodeValue>;
   const repeat = vec2(options.repeatX, options.repeatY);
@@ -64,9 +73,27 @@ export function applyHeightMapMaterial(
   const cavityColor = float(1).sub(
     float(1).sub(engravingAo).mul(AO_COLOR_INFLUENCE),
   );
+  const moistureLevel = float(Math.max(0, Math.min(1, options.moistureLevel)));
+  const moistureUv = vec2(
+    engravingUv.x.mul(Math.max(0.0001, options.engravingAspect)),
+    engravingUv.y,
+  ).mul(0.37);
+  const moistureNoiseSample = texture(moistureNoise, moistureUv).r;
+  const moistureThreshold = float(0.82).sub(moistureLevel.mul(0.52));
+  const moistureSpots = smoothstep(
+    moistureThreshold.sub(0.12),
+    moistureThreshold.add(0.12),
+    moistureNoiseSample,
+  );
+  const moistureAccumulation = texture(textures.moistureAccumulation, engravingUv).r;
+  const moistureDarkening = float(1).sub(
+    moistureAccumulation.mul(moistureSpots).mul(moistureLevel).mul(0.9),
+  );
 
   const baseColor = channel("baseColor");
-  material.colorNode = baseColor ? sample(baseColor).rgb.mul(cavityColor) : null;
+  material.colorNode = baseColor
+    ? sample(baseColor).rgb.mul(cavityColor).mul(moistureDarkening)
+    : null;
 
   const roughness = channel("roughness");
   if ("roughnessNode" in material) material.roughnessNode = roughness ? sample(roughness).r : null;
@@ -101,6 +128,7 @@ export function applyHeightMapMaterial(
 
 export function disposeHeightMaterialTextures(textures: HeightMaterialTextures | null): void {
   textures?.ambientOcclusion.dispose();
+  textures?.moistureAccumulation.dispose();
   textures?.normal.dispose();
 }
 

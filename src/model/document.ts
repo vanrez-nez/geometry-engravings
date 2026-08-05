@@ -47,7 +47,6 @@ export function createSceneSettings(): SceneSettings {
     normalStrength: 1,
     normalRadius: 1,
     aoIntensity: 1,
-    pixelCornerRadius: 0,
     engravingDepth: 0.25,
     slabThickness: 2,
     curveTolerance: 0.05,
@@ -73,6 +72,8 @@ export function createEngraving(name = "Engraving 1"): Engraving {
     wrapY: true,
     repeatX: 3,
     repeatY: 3,
+    pixelCornerRadius: 0,
+    moistureLevel: 0,
     shapes: [],
   };
 }
@@ -88,6 +89,7 @@ export function resolveEngraving(
       lightPosition: { ...scene.lightPosition },
       repeatX: engraving.repeatX,
       repeatY: engraving.repeatY,
+      pixelCornerRadius: engraving.pixelCornerRadius,
     },
   };
 }
@@ -128,11 +130,19 @@ export function clampEngravingDocument(document: EngravingDocumentV4): Engraving
   const requestedIndex = clampInteger(document.activeEngravingIndex, 0, Math.max(0, rawEngravings.length - 1));
   const legacyEntry = (rawEngravings[requestedIndex] ?? rawEngravings[0]) as unknown as { preview?: unknown } | undefined;
   const legacyPreview = legacyEntry?.preview;
-  document.scene = clampSceneSettings(
-    (document.scene ?? legacyPreview ?? createSceneSettings()) as SceneSettings,
-  );
+  const rawScene = (document.scene ?? legacyPreview ?? createSceneSettings()) as SceneSettings;
+  const legacyPixelCornerRadius = readLegacyPixelCornerRadius(rawScene);
+  document.scene = clampSceneSettings(rawScene);
   document.engravings = rawEngravings
-    ? rawEngravings.map((engraving) => clampEngraving(engraving))
+    ? rawEngravings.map((engraving) => {
+      const stored = engraving as Engraving & { preview?: Record<string, unknown> };
+      const ownedRadius = Number.isFinite(stored.pixelCornerRadius)
+        || Number.isFinite(stored.preview?.pixelCornerRadius)
+        || Number.isFinite(stored.preview?.cornerRadius);
+      return clampEngraving(ownedRadius || legacyPixelCornerRadius === undefined
+        ? engraving
+        : { ...engraving, pixelCornerRadius: legacyPixelCornerRadius });
+    })
     : [];
   if (document.engravings.length === 0) document.engravings.push(createEngraving());
   document.activeEngravingIndex = clampInteger(
@@ -181,6 +191,12 @@ export function clampEngraving(engraving: Engraving): Engraving {
   document.wrapY = document.wrapY !== false;
   document.repeatX = clampInteger(document.preview?.repeatX ?? document.repeatX ?? defaults.repeatX, 1, 8);
   document.repeatY = clampInteger(document.preview?.repeatY ?? document.repeatY ?? defaults.repeatY, 1, 8);
+  document.pixelCornerRadius = clampNumber(
+    readLegacyPixelCornerRadius(document.preview) ?? document.pixelCornerRadius ?? defaults.pixelCornerRadius,
+    0,
+    0.5,
+  );
+  document.moistureLevel = clampNumber(document.moistureLevel ?? defaults.moistureLevel, 0, 1);
   delete looseDocument.preview;
   for (const shape of document.shapes) {
     delete (shape as unknown as Record<string, unknown>).id;
@@ -198,15 +214,11 @@ export function clampSceneSettings(input: SceneSettings): SceneSettings {
     ...legacy,
     lightPosition: { ...defaults.lightPosition, ...(legacy.lightPosition ?? {}) },
   } as SceneSettings;
-  if (legacy.pixelCornerRadius === undefined && typeof legacy.cornerRadius === "number") {
-    scene.pixelCornerRadius = legacy.cornerRadius;
-  }
   scene.renderMode = scene.renderMode === "heightMap" ? "heightMap" : "geometry";
   scene.textureScale = clampNumber(scene.textureScale, 0.25, 16);
   scene.normalStrength = clampNumber(scene.normalStrength, 0, 8);
   scene.normalRadius = clampInteger(scene.normalRadius, 1, 16);
   scene.aoIntensity = clampNumber(scene.aoIntensity, 0, 4);
-  scene.pixelCornerRadius = clampNumber(scene.pixelCornerRadius, 0, 0.5);
   scene.engravingDepth = clampNumber(scene.engravingDepth, 0.001, 100);
   scene.slabThickness = Math.max(
     clampNumber(scene.slabThickness, 0.01, 200),
@@ -229,13 +241,25 @@ export function clampSceneSettings(input: SceneSettings): SceneSettings {
   }
   const allowed = new Set([
     "renderMode", "textureScale", "normalStrength", "normalRadius", "aoIntensity",
-    "pixelCornerRadius", "engravingDepth", "slabThickness", "curveTolerance",
+    "engravingDepth", "slabThickness", "curveTolerance",
     "wireframe", "lightPosition",
   ]);
   for (const key of Object.keys(scene)) {
     if (!allowed.has(key)) delete (scene as unknown as Record<string, unknown>)[key];
   }
   return scene;
+}
+
+function readLegacyPixelCornerRadius(value: unknown): number | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const legacy = value as Record<string, unknown>;
+  if (typeof legacy.pixelCornerRadius === "number" && Number.isFinite(legacy.pixelCornerRadius)) {
+    return legacy.pixelCornerRadius;
+  }
+  if (typeof legacy.cornerRadius === "number" && Number.isFinite(legacy.cornerRadius)) {
+    return legacy.cornerRadius;
+  }
+  return undefined;
 }
 
 function stripLegacyEngraving(engraving: LegacyEngraving): Engraving {
@@ -625,12 +649,17 @@ export function decodeCompactDocument(
 ): EngravingDocumentV4 {
   const activeIndex = compact.a ?? 0;
   const legacyScene = compact.e[activeIndex]?.p ?? compact.e[0]?.p;
+  const legacyGlobalPixelCornerRadius = readCompactPixelCornerRadius(
+    (compact.p as NonNullable<CompactEngravingV4["p"]> | undefined)?.q,
+  );
   return clampEngravingDocument({
     version: 4,
     metadata: { title: compact.t ?? fallbackTitle },
     scene: decodeCompactScene(compact.p ?? legacyScene),
     activeEngravingIndex: activeIndex,
-    engravings: compact.e.map(decodeCompactEngraving),
+    engravings: compact.e.map((engraving, index) => (
+      decodeCompactEngraving(engraving, index, legacyGlobalPixelCornerRadius)
+    )),
   });
 }
 
@@ -654,11 +683,17 @@ function encodeCompactEngraving(engraving: Engraving, index: number): CompactEng
   if (engraving.repeatX !== defaults.repeatX || engraving.repeatY !== defaults.repeatY) {
     compact.r = [engraving.repeatX, engraving.repeatY];
   }
+  if (engraving.pixelCornerRadius !== defaults.pixelCornerRadius) compact.q = engraving.pixelCornerRadius;
+  if (engraving.moistureLevel !== defaults.moistureLevel) compact.m = engraving.moistureLevel;
   if (engraving.shapes.length > 0) compact.g = encodeCompactShapes(engraving.shapes);
   return compact;
 }
 
-function decodeCompactEngraving(compact: CompactEngravingV4, index: number): Engraving {
+function decodeCompactEngraving(
+  compact: CompactEngravingV4,
+  index: number,
+  legacyGlobalPixelCornerRadius?: number,
+): Engraving {
   if (!Array.isArray(compact.s) || compact.s.length !== 2) throw new Error("Compact engraving size must contain width and height.");
   const engraving = createEngraving(`Engraving ${index + 1}`);
   engraving.name = compact.n ?? engraving.name;
@@ -673,6 +708,10 @@ function decodeCompactEngraving(compact: CompactEngravingV4, index: number): Eng
   engraving.wrapY = (flags & 8) === 0;
   const repeat = compact.r ?? compact.p?.r;
   if (repeat) [engraving.repeatX, engraving.repeatY] = repeat;
+  engraving.pixelCornerRadius = readCompactPixelCornerRadius(compact.q ?? compact.p?.q)
+    ?? legacyGlobalPixelCornerRadius
+    ?? engraving.pixelCornerRadius;
+  engraving.moistureLevel = compact.m ?? engraving.moistureLevel;
   engraving.shapes = decodeCompactShapes(compact.g ?? []);
   return clampEngraving(engraving);
 }
@@ -685,7 +724,6 @@ function encodeCompactScene(scene: SceneSettings): NonNullable<CompactEngravingD
   if (scene.normalStrength !== defaults.normalStrength) compact.n = scene.normalStrength;
   if (scene.normalRadius !== defaults.normalRadius) compact.b = scene.normalRadius;
   if (scene.aoIntensity !== defaults.aoIntensity) compact.o = scene.aoIntensity;
-  if (scene.pixelCornerRadius !== defaults.pixelCornerRadius) compact.q = scene.pixelCornerRadius;
   if (scene.engravingDepth !== defaults.engravingDepth) compact.d = scene.engravingDepth;
   if (scene.slabThickness !== defaults.slabThickness) compact.s = scene.slabThickness;
   if (scene.curveTolerance !== defaults.curveTolerance) compact.c = scene.curveTolerance;
@@ -707,15 +745,17 @@ function decodeCompactScene(
   scene.normalStrength = compact.n ?? scene.normalStrength;
   scene.normalRadius = compact.b ?? scene.normalRadius;
   scene.aoIntensity = compact.o ?? scene.aoIntensity;
-  if (compact.q !== undefined) {
-    scene.pixelCornerRadius = Array.isArray(compact.q) ? finite(compact.q[0]) : finite(compact.q);
-  }
   scene.engravingDepth = compact.d ?? scene.engravingDepth;
   scene.slabThickness = compact.s ?? scene.slabThickness;
   scene.curveTolerance = compact.c ?? scene.curveTolerance;
   scene.wireframe = compact.w === 1;
   if (compact.l) scene.lightPosition = { x: compact.l[0], y: compact.l[1], z: compact.l[2] };
   return clampSceneSettings(scene);
+}
+
+function readCompactPixelCornerRadius(value: number | readonly number[] | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  return Array.isArray(value) ? finite(value[0]) : finite(value);
 }
 
 export function encodeCompactShapes(shapes: readonly EngravingShape[]): unknown[][] {
@@ -888,6 +928,7 @@ function isStoredEngraving(value: unknown): value is Engraving {
     && typeof candidate.wrapY === "boolean"
     && Number.isFinite(candidate.repeatX)
     && Number.isFinite(candidate.repeatY)
+    && (candidate.moistureLevel === undefined || Number.isFinite(candidate.moistureLevel))
     && Array.isArray(candidate.shapes)
     && candidate.shapes.every(isShape);
 }

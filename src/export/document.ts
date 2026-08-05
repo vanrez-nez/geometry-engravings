@@ -13,6 +13,8 @@ export interface OptimizedEngravingLayerV1 {
   height: number;
   levels: number;
   data: string;
+  pixelCornerRadius?: number;
+  moisture?: number;
 }
 
 export interface OptimizedEngravingDocumentV1 {
@@ -102,6 +104,8 @@ export function buildOptimizedDocumentExport(
       height: engraving.height,
       levels: engraving.levels,
       data: bytesToBase64(packDepthValues(resolvedCellDepths(resolveEngraving(engraving, document.scene)), engraving.levels)),
+      ...(engraving.pixelCornerRadius > 0 ? { pixelCornerRadius: engraving.pixelCornerRadius } : {}),
+      ...(engraving.moistureLevel > 0 ? { moisture: engraving.moistureLevel } : {}),
     };
   });
 

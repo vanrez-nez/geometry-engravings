@@ -90,6 +90,8 @@ describe("optimized document export", () => {
     first.width = 2;
     first.height = 1;
     first.showGrid = false;
+    first.pixelCornerRadius = 0.25;
+    first.moistureLevel = 0.6;
     document.scene.wireframe = true;
 
     const optimized = buildOptimizedDocumentExport(document);
@@ -97,7 +99,14 @@ describe("optimized document export", () => {
       format: "geometry-engravings-optimized",
       version: 1,
       layers: {
-        "stone-face": { width: 2, height: 1, levels: 2, data: "AA==" },
+        "stone-face": {
+          width: 2,
+          height: 1,
+          levels: 2,
+          data: "AA==",
+          pixelCornerRadius: 0.25,
+          moisture: 0.6,
+        },
       },
     });
     expect(JSON.stringify(optimized)).not.toMatch(
@@ -114,6 +123,7 @@ describe("optimized document export", () => {
     expect(editable.endsWith("\n")).toBe(false);
     expect(optimized).toBe(JSON.stringify(JSON.parse(optimized)));
     expect(optimized).not.toContain("Export title");
+    expect(optimized).not.toContain("moisture");
     expect(documentExportFileName("Export title", "editable"))
       .toBe("export-title.engraving.json");
     expect(documentExportFileName("Export title", "optimized"))

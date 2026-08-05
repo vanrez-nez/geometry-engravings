@@ -77,6 +77,8 @@ export function EngravingPropertiesWidget() {
           value={{ x: engraving.repeatX, y: engraving.repeatY }}
           {...transaction}
         />
+        <NumericDragField ariaLabel="Pixel corner radius" fieldLabel="R" label="Pixel corner radius" min={0} max={.5} step={.01} value={engraving.pixelCornerRadius} onValueChange={(value) => update((draft) => { draft.pixelCornerRadius = value; }, "skip")} {...transaction} />
+        <NumericDragField ariaLabel="Moisture" fieldLabel="M" label="Moisture" min={0} max={1} step={.05} value={engraving.moistureLevel} onValueChange={(value) => update((draft) => { draft.moistureLevel = value; }, "skip")} {...transaction} />
       </TabsContent>
       <TabsContent className="grid gap-3" value="scene">
         <label className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
@@ -93,7 +95,6 @@ export function EngravingPropertiesWidget() {
           <NumericDragField ariaLabel="Normal radius" fieldLabel="R" label="Normal radius" min={1} max={16} step={1} value={scene.normalRadius} onValueChange={(value) => setScene((draft) => { draft.normalRadius = Math.round(value); })} {...sceneTransaction} />
           <NumericDragField ariaLabel="AO intensity" fieldLabel="AO" label="AO intensity" min={0} max={4} step={.05} value={scene.aoIntensity} onValueChange={(value) => setScene((draft) => { draft.aoIntensity = value; })} {...sceneTransaction} />
           <NumericDragField ariaLabel="Texture scale" fieldLabel="T" label="Texture scale" min={.25} max={16} step={.25} value={scene.textureScale} onValueChange={(value) => setScene((draft) => { draft.textureScale = value; })} {...sceneTransaction} />
-          <NumericDragField ariaLabel="Pixel corner radius" fieldLabel="R" label="Pixel corner radius" min={0} max={.5} step={.01} value={scene.pixelCornerRadius} onValueChange={(value) => setScene((draft) => { draft.pixelCornerRadius = value; })} {...sceneTransaction} />
         </> : null}
         <NumericDragField ariaLabel="Slab thickness" fieldLabel="T" label="Slab thickness" min={.01} max={200} step={.05} value={scene.slabThickness} onValueChange={(value) => setScene((draft) => { draft.slabThickness = value; })} {...sceneTransaction} />
         <NumericDragField ariaLabel="Curve tolerance" fieldLabel="T" label="Curve tolerance" min={.005} max={1} step={.005} value={scene.curveTolerance} onValueChange={(value) => setScene((draft) => { draft.curveTolerance = value; })} {...sceneTransaction} />

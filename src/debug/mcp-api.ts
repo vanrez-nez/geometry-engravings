@@ -127,6 +127,7 @@ export function createMcpApi(deps: McpApiDeps): McpApi {
         height: engraving.height,
         index,
         levels: engraving.levels,
+        moistureLevel: engraving.moistureLevel,
         name: engraving.name,
         shapeCount: engraving.shapes.length,
         width: engraving.width,
@@ -512,7 +513,7 @@ function patchedShape(existing: EngravingShape, patch: Record<string, unknown>, 
 
 function patchedEngraving(engraving: Engraving, patch: Record<string, unknown>): Engraving {
   const allowed = new Set([
-    "name", "width", "height", "levels", "activeLevel", "showGrid", "invert", "wrapX", "wrapY", "repeatX", "repeatY",
+    "name", "width", "height", "levels", "activeLevel", "showGrid", "invert", "wrapX", "wrapY", "repeatX", "repeatY", "pixelCornerRadius", "moistureLevel",
   ]);
   const unknown = Object.keys(patch).filter((key) => !allowed.has(key));
   if (unknown.length > 0) throw new Error(`unknown engraving patch fields: ${unknown.join(", ")}`);
@@ -525,7 +526,7 @@ function patchedEngraving(engraving: Engraving, patch: Record<string, unknown>):
     if (typeof patch.name !== "string" || !patch.name.trim()) throw new Error("name must be a non-empty string");
     updated.name = patch.name;
   }
-  for (const key of ["width", "height", "activeLevel", "repeatX", "repeatY"] as const) {
+  for (const key of ["width", "height", "activeLevel", "repeatX", "repeatY", "pixelCornerRadius", "moistureLevel"] as const) {
     if (patch[key] === undefined) continue;
     if (typeof patch[key] !== "number" || !Number.isFinite(patch[key])) throw new Error(`${key} must be a number`);
     updated[key] = patch[key];
@@ -541,13 +542,13 @@ function patchedEngraving(engraving: Engraving, patch: Record<string, unknown>):
 function patchedScene(scene: SceneSettings, patch: Record<string, unknown>): SceneSettings {
   const allowed = new Set([
     "renderMode", "textureScale", "normalStrength", "normalRadius", "aoIntensity",
-    "pixelCornerRadius", "engravingDepth", "slabThickness", "curveTolerance",
+    "engravingDepth", "slabThickness", "curveTolerance",
     "wireframe", "lightPosition",
   ]);
   const unknown = Object.keys(patch).filter((key) => !allowed.has(key));
   if (unknown.length > 0) throw new Error(`unknown scene patch fields: ${unknown.join(", ")}`);
   for (const key of [
-    "textureScale", "normalStrength", "normalRadius", "aoIntensity", "pixelCornerRadius",
+    "textureScale", "normalStrength", "normalRadius", "aoIntensity",
     "engravingDepth", "slabThickness", "curveTolerance",
   ] as const) {
     if (patch[key] !== undefined && (typeof patch[key] !== "number" || !Number.isFinite(patch[key]))) {

@@ -52,6 +52,8 @@ export async function buildHeightField(
     engraving.preview.normalRadius,
     engraving.preview.pixelCornerRadius,
     heightByLevel,
+    engraving.width,
+    engraving.height,
   );
   return { width, heightPx, ...derived };
 }
@@ -65,6 +67,8 @@ async function deriveSurfaceMapsInWorker(
   normalRadius: number,
   pixelCornerRadius: number,
   heightByLevel: Uint8Array,
+  logicalWidth: number,
+  logicalHeight: number,
 ): Promise<DerivedSurfaceMaps> {
   const worker = new Worker(new URL("./height-field.worker.ts", import.meta.url), { type: "module" });
   const workerHeight = height.slice();
@@ -87,6 +91,8 @@ async function deriveSurfaceMapsInWorker(
       normalRadius,
       pixelCornerRadius,
       heightByLevel,
+      logicalWidth,
+      logicalHeight,
     }, [workerHeight.buffer]);
   });
 }

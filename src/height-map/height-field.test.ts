@@ -11,6 +11,54 @@ describe("height-field derived maps", () => {
     ]);
   });
 
+  it("keeps open faces dry regardless of their physical depth", () => {
+    const top = deriveSurfaceMaps(new Uint8Array(16).fill(255), 4, 4);
+    const middle = deriveSurfaceMaps(new Uint8Array(16).fill(128), 4, 4);
+    const bottom = deriveSurfaceMaps(new Uint8Array(16).fill(0), 4, 4);
+    expect(new Set(top.moistureAccumulationMipmaps[0]!.data)).toEqual(new Set([0]));
+    expect(new Set(middle.moistureAccumulationMipmaps[0]!.data)).toEqual(new Set([0]));
+    expect(new Set(bottom.moistureAccumulationMipmaps[0]!.data)).toEqual(new Set([0]));
+  });
+
+  it("limits moisture to cavities instead of open lower floors", () => {
+    const openFloor = deriveSurfaceMaps(new Uint8Array(9).fill(0), 3, 3);
+    const enclosedHeight = new Uint8Array(9).fill(255);
+    enclosedHeight[4] = 0;
+    const enclosedFloor = deriveSurfaceMaps(enclosedHeight, 3, 3);
+    const open = openFloor.moistureAccumulationMipmaps[0]!.data[4]!;
+    const enclosed = enclosedFloor.moistureAccumulationMipmaps[0]!.data[4]!;
+    expect(open).toBe(0);
+    expect(enclosed).toBeGreaterThan(open);
+  });
+
+  it("rejects a single wall but keeps moisture in a two-axis corner", () => {
+    const size = 5;
+    const wall = new Uint8Array(size * size);
+    wall.fill(255, 0, size);
+    const corner = wall.slice();
+    for (let y = 0; y < size; y += 1) corner[y * size] = 255;
+    const center = 2 * size + 2;
+    expect(deriveSurfaceMaps(wall, size, size).moistureAccumulationMipmaps[0]!.data[center]).toBe(0);
+    expect(deriveSurfaceMaps(corner, size, size).moistureAccumulationMipmaps[0]!.data[center])
+      .toBeGreaterThan(0);
+  });
+
+  it("confines moisture to nearby cavity corners instead of global enclosure", () => {
+    const size = 64;
+    const height = new Uint8Array(size * size);
+    for (let index = 0; index < size; index += 1) {
+      height[index] = 255;
+      height[(size - 1) * size + index] = 255;
+      height[index * size] = 255;
+      height[index * size + size - 1] = 255;
+    }
+    const maps = deriveSurfaceMaps(height, size, size, 1, 8);
+    const corner = maps.moistureAccumulationMipmaps[0]!.data[8 * size + 8]!;
+    const center = maps.moistureAccumulationMipmaps[0]!.data[(size / 2) * size + size / 2]!;
+    expect(corner).toBeGreaterThan(0);
+    expect(center).toBe(0);
+  });
+
   it("darkens a cavity and wraps samples at tile boundaries", () => {
     const height = new Uint8Array(9).fill(255);
     height[4] = 0;

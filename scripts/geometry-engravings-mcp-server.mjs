@@ -62,7 +62,7 @@ const tools = [
   { name: "add_engraving", description: "Add and activate a blank engraving. Auto-snapshots first.", inputSchema: OBJ({ name: STRING }) },
   {
     name: "update_engraving",
-    description: "Patch engraving dimensions, levels, grid/wrap/invert, or per-engraving repeat. Activates the target and auto-snapshots first.",
+    description: "Patch engraving dimensions, levels, grid/wrap/invert, repeat, pixel corner radius, or moisture level. Activates the target and auto-snapshots first.",
     inputSchema: OBJ({ ...targetEngraving, patch: { type: "object" } }, ["patch"]),
   },
   {

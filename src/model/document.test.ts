@@ -19,8 +19,10 @@ describe("engraving document", () => {
     const defaults = createDocument();
     expect(defaults.preview.slabThickness).toBe(2);
     expect(defaults.preview.pixelCornerRadius).toBe(0);
+    expect(defaults.pixelCornerRadius).toBe(0);
     expect(createDocument().showGrid).toBe(true);
     expect(createDocument().invert).toBe(false);
+    expect(createDocument().moistureLevel).toBe(0);
     expect(depthGray(0, 3)).toBe(255);
     expect(depthGray(1, 3)).toBe(128);
     expect(depthGray(2, 3)).toBe(0);
@@ -92,9 +94,11 @@ describe("engraving document", () => {
     const document = createDocument();
     document.levels = 99;
     document.preview.repeatX = 100;
+    document.moistureLevel = 2;
     const parsed = parseDocument(JSON.stringify(document));
     expect(parsed.levels).toBe(32);
     expect(parsed.preview.repeatX).toBe(8);
+    expect(parsed.moistureLevel).toBe(1);
   });
 
   it("adds current preview defaults to older v1 projects", () => {
@@ -145,17 +149,29 @@ describe("engraving document", () => {
       v: 4,
       e: [{ s: [16, 16], p: { q: [0.3, 8, 0.2, 3] } }],
     }));
-    expect(parsed.scene.pixelCornerRadius).toBe(0.3);
+    expect(parsed.engravings[0]?.pixelCornerRadius).toBe(0.3);
     expect(parsed.engravings[0]).not.toHaveProperty("preview");
+  });
+
+  it("migrates the former global compact pixel radius onto every engraving", () => {
+    const parsed = parseEngravingDocument(JSON.stringify({
+      v: 4,
+      p: { q: 0.4 },
+      e: [{ s: [16, 16] }, { s: [8, 8] }],
+    }));
+    expect(parsed.engravings.map((engraving) => engraving.pixelCornerRadius)).toEqual([0.4, 0.4]);
+    expect(parsed.scene).not.toHaveProperty("pixelCornerRadius");
   });
 
   it("migrates per-engraving previews to one project scene while retaining each repeat", () => {
     const first = createDocument("First");
     first.preview.normalStrength = 2;
     first.preview.repeatX = 4;
+    first.preview.pixelCornerRadius = 0.2;
     const second = createDocument("Second");
     second.preview.normalStrength = 5;
     second.preview.repeatX = 6;
+    second.preview.pixelCornerRadius = 0.45;
 
     const parsed = parseEngravingDocument(JSON.stringify({
       version: 4,
@@ -166,6 +182,7 @@ describe("engraving document", () => {
 
     expect(parsed.scene.normalStrength).toBe(5);
     expect(parsed.engravings.map((engraving) => engraving.repeatX)).toEqual([4, 6]);
+    expect(parsed.engravings.map((engraving) => engraving.pixelCornerRadius)).toEqual([0.2, 0.45]);
     expect(parsed.engravings.every((engraving) => !("preview" in engraving))).toBe(true);
   });
 
@@ -210,13 +227,14 @@ describe("engraving document", () => {
     engraving.invert = true;
     engraving.wrapX = false;
     engraving.repeatX = 2;
+    engraving.pixelCornerRadius = 0.35;
+    engraving.moistureLevel = 0.65;
     document.scene.engravingDepth = 0.75;
     document.scene.renderMode = "heightMap";
     document.scene.textureScale = 2.5;
     document.scene.normalStrength = 1.75;
     document.scene.normalRadius = 3;
     document.scene.aoIntensity = 1.5;
-    document.scene.pixelCornerRadius = 0.35;
     const hole = makeContour([[1, 1], [2, 1], [1, 2]]);
     engraving.shapes = [
       { type: "rectangle", level: 1, transform: [1, 0, 0, 1, 2, 3], holes: [hole], x: 0, y: 0, width: 4, height: 4 },
@@ -225,6 +243,9 @@ describe("engraving document", () => {
       { type: "path", level: 4, transform: [1, 0, 0, 1, 0, 0], holes: [], contour: makeContour([[5, 5], [9, 5], [5, 9]]) },
     ];
     const parsed = parseEngravingDocument(JSON.stringify(encodeCompactDocument(document)));
+    expect(encodeCompactDocument(document).e[0]?.q).toBe(0.35);
+    expect(encodeCompactDocument(document).p).not.toHaveProperty("q");
+    expect(encodeCompactDocument(document).e[0]?.m).toBe(0.65);
     expect(parsed).toEqual(document);
   });
 });

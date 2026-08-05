@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { activeEngraving, createEngravingDocument, IDENTITY_MATRIX } from "@/model/document";
+import { activeEngraving, createEngraving, createEngravingDocument, IDENTITY_MATRIX } from "@/model/document";
 import type { EngravingDocumentV4, EngravingShape } from "@/model/types";
 import type { EngravingPreview } from "@/scene/main";
 import { useWorkspaceStore } from "@/store/app";
@@ -117,14 +117,35 @@ describe("Geometry Engravings MCP API", () => {
         normalStrength: 2.25,
         normalRadius: 4,
         aoIntensity: 1.75,
-        pixelCornerRadius: 0.35,
       },
     });
     const scene = useWorkspaceStore.getState().document.scene;
     expect(scene.normalStrength).toBe(2.25);
     expect(scene.normalRadius).toBe(4);
     expect(scene.aoIntensity).toBe(1.75);
-    expect(scene.pixelCornerRadius).toBe(0.35);
+    await expect(api.handlers.update_scene?.({ patch: { pixelCornerRadius: 0.35 } }))
+      .rejects.toThrow("unknown scene patch fields: pixelCornerRadius");
+  });
+
+  it("updates and clamps moisture and pixel corner radius on one engraving", async () => {
+    const api = createApi(storage, () => `snapshot-${nextSnapshot++}`);
+    await api.handlers.update_engraving?.({ patch: { moistureLevel: 2, pixelCornerRadius: 0.35 } });
+    expect(activeEngraving(useWorkspaceStore.getState().document).moistureLevel).toBe(1);
+    expect(activeEngraving(useWorkspaceStore.getState().document).pixelCornerRadius).toBe(0.35);
+    const listed = await api.handlers.list_engravings?.({}) as Array<{ moistureLevel: number }>;
+    expect(listed[0]?.moistureLevel).toBe(1);
+  });
+
+  it("keeps pixel corner radius independent between engraving documents", async () => {
+    const document = createEngravingDocument("Corners");
+    document.engravings.push(createEngraving("Second"));
+    useWorkspaceStore.getState().setDocument(document);
+    const api = createApi(storage, () => `snapshot-${nextSnapshot++}`);
+
+    await api.handlers.update_engraving?.({ engravingIndex: 1, patch: { pixelCornerRadius: 0.4 } });
+
+    expect(useWorkspaceStore.getState().document.engravings.map((engraving) => engraving.pixelCornerRadius))
+      .toEqual([0, 0.4]);
   });
 
   it("forks and opens persistent library versions without exposing deletion", async () => {

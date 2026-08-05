@@ -16,12 +16,13 @@ describe("workspace store", () => {
     store.updateActiveEngraving((engraving) => { engraving.width = 32; engraving.levels = 5; });
     const firstIndex = useWorkspaceStore.getState().document.activeEngravingIndex;
     useWorkspaceStore.getState().addEngraving();
-    useWorkspaceStore.getState().updateActiveEngraving((engraving) => { engraving.height = 9; engraving.repeatX = 6; });
+    useWorkspaceStore.getState().updateActiveEngraving((engraving) => { engraving.height = 9; engraving.repeatX = 6; engraving.moistureLevel = 0.8; });
     useWorkspaceStore.getState().updateDocument((document) => { document.scene.slabThickness = 4; });
     useWorkspaceStore.getState().selectEngraving(firstIndex);
     expect(activeEngraving(useWorkspaceStore.getState().document).width).toBe(32);
     expect(activeEngraving(useWorkspaceStore.getState().document).height).toBe(16);
     expect(activeEngraving(useWorkspaceStore.getState().document).repeatX).toBe(3);
+    expect(activeEngraving(useWorkspaceStore.getState().document).moistureLevel).toBe(0);
     expect(useWorkspaceStore.getState().document.scene.slabThickness).toBe(4);
   });
 

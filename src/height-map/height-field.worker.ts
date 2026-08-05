@@ -12,6 +12,8 @@ self.onmessage = (event: MessageEvent<{
   normalRadius: number;
   pixelCornerRadius: number;
   heightByLevel: Uint8Array;
+  logicalWidth: number;
+  logicalHeight: number;
 }>) => {
   try {
     const height = event.data.pixelCornerRadius > 0
@@ -30,10 +32,15 @@ self.onmessage = (event: MessageEvent<{
       event.data.width,
       event.data.heightPx,
       event.data.normalRadius,
+      Math.min(
+        event.data.width / Math.max(1, event.data.logicalWidth),
+        event.data.heightPx / Math.max(1, event.data.logicalHeight),
+      ),
     );
     self.postMessage(maps, {
       transfer: [
         ...maps.ambientOcclusionMipmaps.map((level) => level.data.buffer),
+        ...maps.moistureAccumulationMipmaps.map((level) => level.data.buffer),
         ...maps.normalMipmaps.map((level) => level.data.buffer),
       ],
     });

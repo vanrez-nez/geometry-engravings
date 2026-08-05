@@ -17,6 +17,7 @@ import {
 } from "./height-map-material";
 import { PreviewCameraFitTracker } from "./preview-camera-fit";
 import { createPreviewSlabGeometry } from "./preview-slab-geometry";
+import { MoistureNoiseTextureResource } from "./moisture-noise";
 import type { EngravingDocumentV1, MeshPayload } from "../model/types";
 
 interface WorkerResponse {
@@ -82,7 +83,9 @@ export class EngravingPreview {
   private geometrySignature = "";
   private documentId = "";
   private readonly cameraFitTracker = new PreviewCameraFitTracker();
+  private readonly moistureNoise = new MoistureNoiseTextureResource();
   private engravingDepth = 1;
+  private moistureLevel = 0;
   private renderMode: "geometry" | "heightMap" = "geometry";
   private materialRuntime: MaterialGraphRuntime | null = null;
   private materialRuntimePromise: Promise<MaterialGraphRuntime> | null = null;
@@ -157,6 +160,8 @@ export class EngravingPreview {
   setDocument(document: EngravingDocumentV1, engravingIndex = 0): void {
     if (this.disposed) return;
     this.documentId = String(engravingIndex);
+    const moistureChanged = this.moistureLevel !== document.moistureLevel;
+    this.moistureLevel = document.moistureLevel;
     this.engravingDepth = Math.max(0.0001, document.preview.engravingDepth);
     const modeChanged = this.renderMode !== document.preview.renderMode;
     this.renderMode = document.preview.renderMode;
@@ -191,7 +196,10 @@ export class EngravingPreview {
       renderMode: document.preview.renderMode,
       textureScale: document.preview.textureScale,
     });
-    if (geometrySignature === this.geometrySignature) return;
+    if (geometrySignature === this.geometrySignature) {
+      if (moistureChanged) this.refreshMoistureMaterial();
+      return;
+    }
     this.geometrySignature = geometrySignature;
 
     window.clearTimeout(this.updateTimer);
@@ -227,6 +235,7 @@ export class EngravingPreview {
     this.runtimeRebuiltDisposer?.();
     this.materialRuntime?.dispose();
     this.sideMaterial?.dispose();
+    this.moistureNoise.dispose();
     this.keyLightHelper.dispose();
     this.material.dispose();
     this.wireframeMaterial.dispose();
@@ -305,12 +314,19 @@ export class EngravingPreview {
       const surfaceHeight = document.height * document.preview.repeatY;
       const options: HeightMaterialOptions = {
         aoIntensity: document.preview.aoIntensity,
+        engravingAspect: document.width / document.height,
+        moistureLevel: this.moistureLevel,
         normalStrength: document.preview.normalStrength,
         repeatX: document.preview.repeatX,
         repeatY: document.preview.repeatY,
         textureScale: document.preview.textureScale,
       };
-      const frontMaterial = applyHeightMapMaterial(runtime, textures, options);
+      const frontMaterial = applyHeightMapMaterial(
+        runtime,
+        textures,
+        options,
+        this.moistureNoise.get(),
+      );
       const sideMaterial = runtime.getMeshMaterial();
       this.sideMaterial?.dispose();
       this.sideMaterial = sideMaterial;
@@ -339,7 +355,7 @@ export class EngravingPreview {
 
       this.latestAppliedRevision = revision;
       this.stats.classList.remove("error");
-      this.stats.textContent = `${payload.width} × ${payload.heightPx} height · normal + AO`;
+      this.stats.textContent = `${payload.width} × ${payload.heightPx} height · normal + AO + moisture`;
       this.previewStatus = {
         appliedRevision: revision,
         revision: this.revision,
@@ -392,11 +408,33 @@ export class EngravingPreview {
     this.materialRuntime = runtime;
     this.runtimeRebuiltDisposer = runtime.surface.onRebuilt(() => {
       if (this.renderMode !== "heightMap" || !this.heightTextures || !this.heightMaterialOptions || !this.mesh) return;
-      const frontMaterial = applyHeightMapMaterial(runtime, this.heightTextures, this.heightMaterialOptions);
+      const frontMaterial = applyHeightMapMaterial(
+        runtime,
+        this.heightTextures,
+        this.heightMaterialOptions,
+        this.moistureNoise.get(),
+      );
       if (Array.isArray(this.mesh.material)) this.mesh.material[0] = frontMaterial;
       else this.mesh.material = frontMaterial;
     });
     return runtime;
+  }
+
+  private refreshMoistureMaterial(): void {
+    if (this.renderMode !== "heightMap" || !this.heightMaterialOptions) return;
+    this.heightMaterialOptions = {
+      ...this.heightMaterialOptions,
+      moistureLevel: this.moistureLevel,
+    };
+    if (!this.materialRuntime || !this.heightTextures || !this.mesh) return;
+    const frontMaterial = applyHeightMapMaterial(
+      this.materialRuntime,
+      this.heightTextures,
+      this.heightMaterialOptions,
+      this.moistureNoise.get(),
+    );
+    if (Array.isArray(this.mesh.material)) this.mesh.material[0] = frontMaterial;
+    else this.mesh.material = frontMaterial;
   }
 
   private resolveHeightField(document: EngravingDocumentV1): Promise<HeightFieldPayload> {

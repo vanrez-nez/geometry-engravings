@@ -6,6 +6,7 @@ export interface SurfaceMapMipLevel {
 
 export interface DerivedSurfaceMaps {
   ambientOcclusionMipmaps: SurfaceMapMipLevel[];
+  moistureAccumulationMipmaps: SurfaceMapMipLevel[];
   normalMipmaps: SurfaceMapMipLevel[];
 }
 
@@ -14,13 +15,16 @@ export function deriveSurfaceMaps(
   width: number,
   heightPx: number,
   normalRadius = 1,
+  logicalCellSize = 1,
 ): DerivedSurfaceMaps {
   if (height.length !== width * heightPx) throw new Error("Height-field dimensions do not match its data.");
   const radius = Math.max(1, Math.min(16, Math.round(normalRadius)));
   const ambientOcclusion = new Uint8Array(height.length);
+  const moistureAccumulation = new Uint8Array(height.length);
   const normal = new Uint8Array(height.length * 4);
   const directions = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]] as const;
-  const radii = [1, 2, 4, 8, 16] as const;
+  const ambientOcclusionRadii = [1, 2, 4, 8, 16] as const;
+  const moistureSearch = buildMoistureSearch(width, heightPx, logicalCellSize);
   const sample = (x: number, y: number) => height[wrap(y, heightPx) * width + wrap(x, width)]! / 255;
 
   for (let y = 0; y < heightPx; y += 1) {
@@ -35,16 +39,42 @@ export function deriveSurfaceMaps(
       normal[index * 4 + 2] = encodeNormalComponent(inverseLength);
       normal[index * 4 + 3] = 255;
       let horizon = 0;
+      const moistureDirectionalRise: number[] = [];
       for (const [directionX, directionY] of directions) {
         let directionHorizon = 0;
         const directionLength = Math.hypot(directionX, directionY);
-        for (const radius of radii) {
+        for (const radius of ambientOcclusionRadii) {
           const rise = sample(x + directionX * radius, y + directionY * radius) - base;
           directionHorizon = Math.max(directionHorizon, rise / (radius * directionLength));
         }
         horizon += directionHorizon;
+
+        let directionRise = 0;
+        for (const searchRadius of moistureSearch.radii) {
+          const proximity = Math.max(0, 1 - searchRadius / moistureSearch.falloffRadius);
+          directionRise = Math.max(
+            directionRise,
+            (sample(x + directionX * searchRadius, y + directionY * searchRadius) - base)
+              * proximity,
+          );
+        }
+        moistureDirectionalRise.push(directionRise);
       }
       ambientOcclusion[index] = Math.round(Math.max(0.18, 1 - (horizon / directions.length) * 3.2) * 255);
+      const depth = 1 - base;
+      // Require higher geometry along both axes. One wall or an open trench
+      // therefore stays dry, while an L-shaped corner and a fully enclosed
+      // depression both qualify as cavities. Opposite walls add strength but
+      // are not required, so natural corner deposits remain visible.
+      const horizontalRise = Math.max(moistureDirectionalRise[0]!, moistureDirectionalRise[1]!);
+      const verticalRise = Math.max(moistureDirectionalRise[2]!, moistureDirectionalRise[3]!);
+      const enclosure = Math.sqrt(horizontalRise * verticalRise);
+      const enclosedCardinalSides = moistureDirectionalRise
+        .slice(0, 4)
+        .filter((rise) => rise > 1 / 255)
+        .length;
+      const closureStrength = enclosure > 0 ? 0.7 + Math.max(0, enclosedCardinalSides - 2) * 0.15 : 0;
+      moistureAccumulation[index] = Math.round(depth * enclosure * closureStrength * 255);
     }
   }
   return {
@@ -55,11 +85,36 @@ export function deriveSurfaceMaps(
       1,
       false,
     ),
+    moistureAccumulationMipmaps: orientMipmapsForUv(
+      buildAmbientOcclusionMipmaps(moistureAccumulation, width, heightPx),
+      1,
+      false,
+    ),
     normalMipmaps: orientMipmapsForUv(
       buildNormalMipmaps(normal, width, heightPx),
       4,
       true,
     ),
+  };
+}
+
+function buildMoistureSearch(
+  width: number,
+  height: number,
+  logicalCellSize: number,
+): { falloffRadius: number; radii: number[] } {
+  const cellSize = Math.max(1, logicalCellSize);
+  const tileLimit = Math.max(1, Math.floor(Math.max(width, height) / 2));
+  const maxSampleRadius = Math.max(1, Math.min(tileLimit, Math.ceil(cellSize * 3)));
+  const sampleStep = Math.max(1, cellSize / 4);
+  const radii = new Set<number>();
+  const steps = Math.max(1, Math.ceil(maxSampleRadius / sampleStep));
+  for (let step = 1; step <= steps; step += 1) {
+    radii.add(Math.max(1, Math.round(step * maxSampleRadius / steps)));
+  }
+  return {
+    falloffRadius: maxSampleRadius + sampleStep,
+    radii: [...radii].sort((left, right) => left - right),
   };
 }
 
