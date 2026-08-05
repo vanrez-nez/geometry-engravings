@@ -114,7 +114,9 @@ function mipmappedDataTexture(
   result.magFilter = THREE.LinearFilter;
   result.minFilter = THREE.LinearMipmapLinearFilter;
   result.generateMipmaps = false;
-  result.flipY = true;
+  // Every manual mip is already oriented for Three UVs by the surface-map worker.
+  // WebGPU's DataTexture flip path only flips mip zero for custom mip chains.
+  result.flipY = false;
   result.needsUpdate = true;
   return result;
 }

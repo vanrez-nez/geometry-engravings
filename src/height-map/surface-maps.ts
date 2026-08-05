@@ -48,9 +48,42 @@ export function deriveSurfaceMaps(
     }
   }
   return {
-    ambientOcclusionMipmaps: buildAmbientOcclusionMipmaps(ambientOcclusion, width, heightPx),
-    normalMipmaps: buildNormalMipmaps(normal, width, heightPx),
+    // Three's WebGPU DataTexture upload only applies flipY to mip zero when custom
+    // mipmaps are supplied. Orient every CPU level instead so distance cannot switch Y.
+    ambientOcclusionMipmaps: orientMipmapsForUv(
+      buildAmbientOcclusionMipmaps(ambientOcclusion, width, heightPx),
+      1,
+      false,
+    ),
+    normalMipmaps: orientMipmapsForUv(
+      buildNormalMipmaps(normal, width, heightPx),
+      4,
+      true,
+    ),
   };
+}
+
+function orientMipmapsForUv(
+  mipmaps: SurfaceMapMipLevel[],
+  components: number,
+  invertNormalY: boolean,
+): SurfaceMapMipLevel[] {
+  return mipmaps.map((level) => {
+    const data = new Uint8Array(level.data.length);
+    const rowLength = level.width * components;
+    for (let sourceY = 0; sourceY < level.height; sourceY += 1) {
+      const sourceOffset = sourceY * rowLength;
+      const targetOffset = (level.height - sourceY - 1) * rowLength;
+      data.set(level.data.subarray(sourceOffset, sourceOffset + rowLength), targetOffset);
+      if (invertNormalY) {
+        for (let x = 0; x < level.width; x += 1) {
+          const greenIndex = targetOffset + x * components + 1;
+          data[greenIndex] = 255 - data[greenIndex]!;
+        }
+      }
+    }
+    return { data, height: level.height, width: level.width };
+  });
 }
 
 function buildAmbientOcclusionMipmaps(

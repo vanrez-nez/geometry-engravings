@@ -5,7 +5,7 @@ describe("height-field derived maps", () => {
   it("keeps flat fields fully unoccluded", () => {
     const maps = deriveSurfaceMaps(new Uint8Array(64).fill(128), 8, 8);
     expect(new Set(maps.ambientOcclusionMipmaps[0]!.data)).toEqual(new Set([255]));
-    expect(Array.from(maps.normalMipmaps[0]!.data.slice(0, 4))).toEqual([128, 128, 255, 255]);
+    expect(Array.from(maps.normalMipmaps[0]!.data.slice(0, 4))).toEqual([128, 127, 255, 255]);
     expect(maps.normalMipmaps.map(({ width, height }) => [width, height])).toEqual([
       [8, 8], [4, 4], [2, 2], [1, 1],
     ]);
@@ -45,5 +45,17 @@ describe("height-field derived maps", () => {
     const sampleIndex = (1 * 8 + 2) * 4;
     expect(radiusOne[sampleIndex]).toBe(128);
     expect(radiusTwo[sampleIndex]).toBeLessThan(128);
+  });
+
+  it("orients every mip for UV space and flips the tangent-space green channel", () => {
+    const height = new Uint8Array([
+      0, 0, 0, 0,
+      85, 85, 85, 85,
+      170, 170, 170, 170,
+      255, 255, 255, 255,
+    ]);
+    const normal = deriveSurfaceMaps(height, 4, 4).normalMipmaps[0]!.data;
+    const sourceRowOneAfterFlip = (2 * 4) * 4;
+    expect(normal[sourceRowOneAfterFlip + 1]).toBeGreaterThan(128);
   });
 });
