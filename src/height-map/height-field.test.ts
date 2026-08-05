@@ -36,4 +36,14 @@ describe("height-field derived maps", () => {
     const decoded = Array.from(smallest.slice(0, 3), (value) => value / 255 * 2 - 1);
     expect(Math.hypot(decoded[0]!, decoded[1]!, decoded[2]!)).toBeCloseTo(1, 2);
   });
+
+  it("uses the configured normal radius as the fixed sampling distance", () => {
+    const height = new Uint8Array(32);
+    for (let y = 0; y < 4; y += 1) height.fill(255, y * 8 + 4, y * 8 + 8);
+    const radiusOne = deriveSurfaceMaps(height, 8, 4, 1).normalMipmaps[0]!.data;
+    const radiusTwo = deriveSurfaceMaps(height, 8, 4, 2).normalMipmaps[0]!.data;
+    const sampleIndex = (1 * 8 + 2) * 4;
+    expect(radiusOne[sampleIndex]).toBe(128);
+    expect(radiusTwo[sampleIndex]).toBeLessThan(128);
+  });
 });

@@ -110,6 +110,17 @@ describe("Geometry Engravings MCP API", () => {
     expect(useWorkspaceStore.getState().editorStatus).toBe("Updated Engraving 1.");
   });
 
+  it("updates normal-map controls through an engraving preview patch", async () => {
+    const api = createApi(storage, () => `snapshot-${nextSnapshot++}`);
+    await api.handlers.update_engraving?.({
+      engravingIndex: 0,
+      patch: { preview: { normalStrength: 2.25, normalRadius: 4 } },
+    });
+    const previewSettings = activeEngraving(useWorkspaceStore.getState().document).preview;
+    expect(previewSettings.normalStrength).toBe(2.25);
+    expect(previewSettings.normalRadius).toBe(4);
+  });
+
   it("forks and opens persistent library versions without exposing deletion", async () => {
     const api = createApi(storage, () => `snapshot-${nextSnapshot++}`);
     const fork = await api.handlers.save_version?.({ title: "Fork" }) as { id: string };

@@ -19,7 +19,7 @@ Each locally saved document can contain multiple named engravings. Every engravi
 
 The 3D preview unions contours at each depth threshold before triangulation. Its mesh density follows curve tolerance and contour complexity rather than the document's pixel area.
 
-Normal Map preview is a local WebGPU material test powered by `material-designer-runtime`. It keeps the slab silhouette flat, derives a stable tangent-space normal texture from fixed engraving texel differences, combines it with the material graph's normal, uses Cut Depth as the engraving normal strength, repeats the engraving with the existing Repeat control, and multiplies height-derived AO with the material graph's AO. Its normal mip levels are renormalized and its AO mips preserve the least-occluded sample so dark borders do not expand with distance. It does not use geometry displacement or parallax. Geometry remains the default mode, and no height/AO image export is added.
+Normal Map preview is a local WebGPU material test powered by `material-designer-runtime`. It keeps the slab silhouette flat, derives a stable tangent-space normal texture from fixed engraving texel differences, and combines it with the material graph's normal. Normal Strength controls shading intensity, Normal Radius controls the texel sampling distance and bevel width, Repeat tiles the engraving, and Texture Scale controls the material channels. Height-derived AO is multiplied with the graph's AO. Normal mip levels are renormalized and AO mips preserve the least-occluded sample so dark borders do not expand with distance. It does not use geometry displacement or parallax. Geometry remains the default mode, and no height/AO image export is added.
 
 ## Document Export
 

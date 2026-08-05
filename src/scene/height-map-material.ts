@@ -19,7 +19,7 @@ import type { SurfaceMapMipLevel } from "@/height-map/surface-maps";
 type NodeValue = any;
 
 export interface HeightMaterialOptions {
-  depth: number;
+  normalStrength: number;
   repeatX: number;
   repeatY: number;
   textureScale: number;
@@ -29,8 +29,6 @@ export interface HeightMaterialTextures {
   ambientOcclusion: THREE.DataTexture;
   normal: THREE.DataTexture;
 }
-
-const ENGRAVING_NORMAL_STRENGTH = 2;
 
 export function createHeightMaterialTextures(payload: HeightFieldPayload): HeightMaterialTextures {
   const ambientOcclusion = mipmappedDataTexture(
@@ -68,7 +66,7 @@ export function applyHeightMapMaterial(
 
   const engravingNormalSample = texture(textures.normal, engravingUv).xyz.mul(2).sub(1);
   const engravingNormal = vec3(
-    engravingNormalSample.xy.mul(float(Math.max(0.0001, options.depth) * ENGRAVING_NORMAL_STRENGTH)),
+    engravingNormalSample.xy.mul(float(Math.max(0, options.normalStrength) * 2)),
     engravingNormalSample.z,
   ).normalize();
   const materialNormalMap = channel("normal");

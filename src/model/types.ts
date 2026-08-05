@@ -52,6 +52,8 @@ export type EngravingShape =
 export interface PreviewSettings {
   renderMode: "geometry" | "heightMap";
   textureScale: number;
+  normalStrength: number;
+  normalRadius: number;
   repeatX: number;
   repeatY: number;
   engravingDepth: number;
@@ -105,6 +107,8 @@ export interface CompactEngravingV4 {
   p?: {
     m?: 1;
     t?: number;
+    n?: number;
+    b?: number;
     r?: [number, number];
     d?: number;
     s?: number;

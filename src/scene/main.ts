@@ -179,6 +179,8 @@ export class EngravingPreview {
       repeatX: document.preview.repeatX,
       repeatY: document.preview.repeatY,
       engravingDepth: document.preview.engravingDepth,
+      normalStrength: document.preview.normalStrength,
+      normalRadius: document.preview.normalRadius,
       slabThickness: document.preview.slabThickness,
       curveTolerance: document.preview.curveTolerance,
       renderMode: document.preview.renderMode,
@@ -297,7 +299,7 @@ export class EngravingPreview {
       const surfaceWidth = document.width * document.preview.repeatX;
       const surfaceHeight = document.height * document.preview.repeatY;
       const options: HeightMaterialOptions = {
-        depth: document.preview.engravingDepth,
+        normalStrength: document.preview.normalStrength,
         repeatX: document.preview.repeatX,
         repeatY: document.preview.repeatY,
         textureScale: document.preview.textureScale,
@@ -399,6 +401,7 @@ export class EngravingPreview {
       wrapY: document.wrapY,
       shapes: document.shapes,
       curveTolerance: document.preview.curveTolerance,
+      normalRadius: document.preview.normalRadius,
     });
     if (signature === this.heightFieldSignature) {
       if (this.heightFieldPayload) return Promise.resolve(this.heightFieldPayload);

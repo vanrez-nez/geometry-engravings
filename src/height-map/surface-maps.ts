@@ -13,8 +13,10 @@ export function deriveSurfaceMaps(
   height: Uint8Array,
   width: number,
   heightPx: number,
+  normalRadius = 1,
 ): DerivedSurfaceMaps {
   if (height.length !== width * heightPx) throw new Error("Height-field dimensions do not match its data.");
+  const radius = Math.max(1, Math.min(16, Math.round(normalRadius)));
   const ambientOcclusion = new Uint8Array(height.length);
   const normal = new Uint8Array(height.length * 4);
   const directions = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]] as const;
@@ -25,8 +27,8 @@ export function deriveSurfaceMaps(
     for (let x = 0; x < width; x += 1) {
       const index = y * width + x;
       const base = sample(x, y);
-      const slopeX = (sample(x + 1, y) - sample(x - 1, y)) * 0.5;
-      const slopeY = (sample(x, y + 1) - sample(x, y - 1)) * 0.5;
+      const slopeX = (sample(x + radius, y) - sample(x - radius, y)) / (radius * 2);
+      const slopeY = (sample(x, y + radius) - sample(x, y - radius)) / (radius * 2);
       const inverseLength = 1 / Math.hypot(slopeX, slopeY, 1);
       normal[index * 4] = encodeNormalComponent(-slopeX * inverseLength);
       normal[index * 4 + 1] = encodeNormalComponent(-slopeY * inverseLength);

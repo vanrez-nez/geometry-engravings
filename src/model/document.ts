@@ -49,6 +49,8 @@ export function createDocument(name = "Engraving 1"): EngravingDocumentV1 {
     preview: {
       renderMode: "geometry",
       textureScale: 1,
+      normalStrength: 1,
+      normalRadius: 1,
       repeatX: 3,
       repeatY: 3,
       engravingDepth: 0.25,
@@ -137,6 +139,8 @@ export function clampDocument(document: EngravingDocumentV1): EngravingDocumentV
   document.preview.repeatY = clampInteger(document.preview.repeatY, 1, 8);
   document.preview.renderMode = document.preview.renderMode === "heightMap" ? "heightMap" : "geometry";
   document.preview.textureScale = clampNumber(document.preview.textureScale, 0.25, 16);
+  document.preview.normalStrength = clampNumber(document.preview.normalStrength, 0, 8);
+  document.preview.normalRadius = clampInteger(document.preview.normalRadius, 1, 16);
   document.preview.engravingDepth = clampNumber(
     document.preview.engravingDepth,
     0.001,
@@ -580,6 +584,8 @@ function encodeCompactEngraving(engraving: EngravingDocumentV1, index: number): 
   const preview: NonNullable<CompactEngravingV4["p"]> = {};
   if (engraving.preview.renderMode === "heightMap") preview.m = 1;
   if (engraving.preview.textureScale !== defaults.preview.textureScale) preview.t = engraving.preview.textureScale;
+  if (engraving.preview.normalStrength !== defaults.preview.normalStrength) preview.n = engraving.preview.normalStrength;
+  if (engraving.preview.normalRadius !== defaults.preview.normalRadius) preview.b = engraving.preview.normalRadius;
   if (engraving.preview.repeatX !== defaults.preview.repeatX
     || engraving.preview.repeatY !== defaults.preview.repeatY) {
     preview.r = [engraving.preview.repeatX, engraving.preview.repeatY];
@@ -614,6 +620,8 @@ function decodeCompactEngraving(compact: CompactEngravingV4, index: number): Eng
   if (compact.p?.r) [engraving.preview.repeatX, engraving.preview.repeatY] = compact.p.r;
   engraving.preview.renderMode = compact.p?.m === 1 ? "heightMap" : "geometry";
   engraving.preview.textureScale = compact.p?.t ?? engraving.preview.textureScale;
+  engraving.preview.normalStrength = compact.p?.n ?? engraving.preview.normalStrength;
+  engraving.preview.normalRadius = compact.p?.b ?? engraving.preview.normalRadius;
   engraving.preview.engravingDepth = compact.p?.d ?? engraving.preview.engravingDepth;
   engraving.preview.slabThickness = compact.p?.s ?? engraving.preview.slabThickness;
   engraving.preview.curveTolerance = compact.p?.c ?? engraving.preview.curveTolerance;

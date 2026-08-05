@@ -104,11 +104,15 @@ describe("engraving document", () => {
     delete legacy.preview.lightPosition;
     delete legacy.preview.renderMode;
     delete legacy.preview.textureScale;
+    delete legacy.preview.normalStrength;
+    delete legacy.preview.normalRadius;
     const parsed = parseDocument(JSON.stringify(legacy));
     expect(parsed.preview.wireframe).toBe(false);
     expect(parsed.preview.lightPosition).toEqual({ x: -8, y: -10, z: 18 });
     expect(parsed.preview.renderMode).toBe("geometry");
     expect(parsed.preview.textureScale).toBe(1);
+    expect(parsed.preview.normalStrength).toBe(1);
+    expect(parsed.preview.normalRadius).toBe(1);
     expect(parsed.showGrid).toBe(true);
     expect(parsed.invert).toBe(false);
   });
@@ -157,6 +161,8 @@ describe("engraving document", () => {
     engraving.preview.engravingDepth = 0.75;
     engraving.preview.renderMode = "heightMap";
     engraving.preview.textureScale = 2.5;
+    engraving.preview.normalStrength = 1.75;
+    engraving.preview.normalRadius = 3;
     const hole = makeContour([[1, 1], [2, 1], [1, 2]]);
     engraving.shapes = [
       { type: "rectangle", level: 1, transform: [1, 0, 0, 1, 2, 3], holes: [hole], x: 0, y: 0, width: 4, height: 4 },

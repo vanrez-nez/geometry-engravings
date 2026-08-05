@@ -529,11 +529,11 @@ function patchedEngraving(engraving: EngravingDocumentV1, patch: Record<string, 
     }
     const preview = patch.preview as Partial<PreviewSettings>;
     const previewAllowed = new Set([
-      "renderMode", "textureScale", "repeatX", "repeatY", "engravingDepth", "slabThickness", "curveTolerance", "wireframe", "lightPosition",
+      "renderMode", "textureScale", "normalStrength", "normalRadius", "repeatX", "repeatY", "engravingDepth", "slabThickness", "curveTolerance", "wireframe", "lightPosition",
     ]);
     const previewUnknown = Object.keys(preview).filter((key) => !previewAllowed.has(key));
     if (previewUnknown.length > 0) throw new Error(`unknown preview fields: ${previewUnknown.join(", ")}`);
-    for (const key of ["textureScale", "repeatX", "repeatY", "engravingDepth", "slabThickness", "curveTolerance"] as const) {
+    for (const key of ["textureScale", "normalStrength", "normalRadius", "repeatX", "repeatY", "engravingDepth", "slabThickness", "curveTolerance"] as const) {
       if (preview[key] !== undefined && (typeof preview[key] !== "number" || !Number.isFinite(preview[key]))) {
         throw new Error(`preview.${key} must be a number`);
       }

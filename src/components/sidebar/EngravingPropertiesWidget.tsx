@@ -85,7 +85,11 @@ export function EngravingPropertiesWidget() {
           {...sceneTransaction}
         />
         <NumericDragField ariaLabel="Cut depth" fieldLabel="D" label="Cut depth" min={.001} max={100} step={.05} value={engraving.preview.engravingDepth} onValueChange={(value) => setPreview((preview) => { preview.engravingDepth = value; })} {...sceneTransaction} />
-        {engraving.preview.renderMode === "heightMap" ? <NumericDragField ariaLabel="Texture scale" fieldLabel="S" label="Texture scale" min={.25} max={16} step={.25} value={engraving.preview.textureScale} onValueChange={(value) => setPreview((preview) => { preview.textureScale = value; })} {...sceneTransaction} /> : null}
+        {engraving.preview.renderMode === "heightMap" ? <>
+          <NumericDragField ariaLabel="Normal strength" fieldLabel="S" label="Normal strength" min={0} max={8} step={.05} value={engraving.preview.normalStrength} onValueChange={(value) => setPreview((preview) => { preview.normalStrength = value; })} {...sceneTransaction} />
+          <NumericDragField ariaLabel="Normal radius" fieldLabel="R" label="Normal radius" min={1} max={16} step={1} value={engraving.preview.normalRadius} onValueChange={(value) => setPreview((preview) => { preview.normalRadius = Math.round(value); })} {...sceneTransaction} />
+          <NumericDragField ariaLabel="Texture scale" fieldLabel="T" label="Texture scale" min={.25} max={16} step={.25} value={engraving.preview.textureScale} onValueChange={(value) => setPreview((preview) => { preview.textureScale = value; })} {...sceneTransaction} />
+        </> : null}
         <NumericDragField ariaLabel="Slab thickness" fieldLabel="T" label="Slab thickness" min={.01} max={200} step={.05} value={engraving.preview.slabThickness} onValueChange={(value) => setPreview((preview) => { preview.slabThickness = value; })} {...sceneTransaction} />
         <NumericDragField ariaLabel="Curve tolerance" fieldLabel="T" label="Curve tolerance" min={.005} max={1} step={.005} value={engraving.preview.curveTolerance} onValueChange={(value) => setPreview((preview) => { preview.curveTolerance = value; })} {...sceneTransaction} />
         <Point3Input

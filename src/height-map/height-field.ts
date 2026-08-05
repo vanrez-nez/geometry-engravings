@@ -34,7 +34,12 @@ export async function buildHeightField(
   const rgba = context.getImageData(0, 0, width, heightPx).data;
   const height = new Uint8Array(width * heightPx);
   for (let index = 0; index < height.length; index += 1) height[index] = rgba[index * 4] ?? 0;
-  const derived = await deriveSurfaceMapsInWorker(height, width, heightPx);
+  const derived = await deriveSurfaceMapsInWorker(
+    height,
+    width,
+    heightPx,
+    engraving.preview.normalRadius,
+  );
   return { width, heightPx, ...derived };
 }
 
@@ -42,6 +47,7 @@ async function deriveSurfaceMapsInWorker(
   height: Uint8Array,
   width: number,
   heightPx: number,
+  normalRadius: number,
 ): Promise<DerivedSurfaceMaps> {
   const worker = new Worker(new URL("./height-field.worker.ts", import.meta.url), { type: "module" });
   const workerHeight = height.slice();
@@ -55,6 +61,6 @@ async function deriveSurfaceMapsInWorker(
       worker.terminate();
       reject(new Error(event.message || "Height-map processing failed."));
     };
-    worker.postMessage({ height: workerHeight, width, heightPx }, [workerHeight.buffer]);
+    worker.postMessage({ height: workerHeight, width, heightPx, normalRadius }, [workerHeight.buffer]);
   });
 }
