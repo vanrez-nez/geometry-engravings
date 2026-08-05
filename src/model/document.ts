@@ -52,6 +52,7 @@ export function createDocument(name = "Engraving 1"): EngravingDocumentV1 {
       normalStrength: 1,
       normalRadius: 1,
       aoIntensity: 1,
+      pixelCornerRadius: 0,
       repeatX: 3,
       repeatY: 3,
       engravingDepth: 0.25,
@@ -129,10 +130,19 @@ export function clampDocument(document: EngravingDocumentV1): EngravingDocumentV
   document.activeLevel = clampInteger(document.activeLevel ?? 1, 1, document.levels - 1);
   document.showGrid = document.showGrid !== false;
   document.invert = document.invert === true;
-  document.preview = { ...defaults.preview, ...(document.preview ?? {}), lightPosition: {
+  const previewInput = (document.preview ?? {}) as Partial<typeof defaults.preview> & Record<string, unknown>;
+  document.preview = { ...defaults.preview, ...previewInput, lightPosition: {
     ...defaults.preview.lightPosition,
-    ...(document.preview?.lightPosition ?? {}),
+    ...(previewInput.lightPosition ?? {}),
   } };
+  if (previewInput.pixelCornerRadius === undefined && typeof previewInput.cornerRadius === "number") {
+    document.preview.pixelCornerRadius = previewInput.cornerRadius;
+  }
+  const loosePreview = document.preview as unknown as Record<string, unknown>;
+  delete loosePreview.cornerRadius;
+  delete loosePreview.cornerSegments;
+  delete loosePreview.edgeBevel;
+  delete loosePreview.bevelSegments;
   document.shapes = Array.isArray(document.shapes) ? document.shapes : [];
   document.wrapX = document.wrapX !== false;
   document.wrapY = document.wrapY !== false;
@@ -143,6 +153,7 @@ export function clampDocument(document: EngravingDocumentV1): EngravingDocumentV
   document.preview.normalStrength = clampNumber(document.preview.normalStrength, 0, 8);
   document.preview.normalRadius = clampInteger(document.preview.normalRadius, 1, 16);
   document.preview.aoIntensity = clampNumber(document.preview.aoIntensity, 0, 4);
+  document.preview.pixelCornerRadius = clampNumber(document.preview.pixelCornerRadius, 0, 0.5);
   document.preview.engravingDepth = clampNumber(
     document.preview.engravingDepth,
     0.001,
@@ -589,6 +600,9 @@ function encodeCompactEngraving(engraving: EngravingDocumentV1, index: number): 
   if (engraving.preview.normalStrength !== defaults.preview.normalStrength) preview.n = engraving.preview.normalStrength;
   if (engraving.preview.normalRadius !== defaults.preview.normalRadius) preview.b = engraving.preview.normalRadius;
   if (engraving.preview.aoIntensity !== defaults.preview.aoIntensity) preview.o = engraving.preview.aoIntensity;
+  if (engraving.preview.pixelCornerRadius !== defaults.preview.pixelCornerRadius) {
+    preview.q = engraving.preview.pixelCornerRadius;
+  }
   if (engraving.preview.repeatX !== defaults.preview.repeatX
     || engraving.preview.repeatY !== defaults.preview.repeatY) {
     preview.r = [engraving.preview.repeatX, engraving.preview.repeatY];
@@ -626,6 +640,16 @@ function decodeCompactEngraving(compact: CompactEngravingV4, index: number): Eng
   engraving.preview.normalStrength = compact.p?.n ?? engraving.preview.normalStrength;
   engraving.preview.normalRadius = compact.p?.b ?? engraving.preview.normalRadius;
   engraving.preview.aoIntensity = compact.p?.o ?? engraving.preview.aoIntensity;
+  if (compact.p?.q !== undefined) {
+    if (Array.isArray(compact.p.q)) {
+      if (compact.p.q.length !== 4) {
+        throw new Error("Legacy compact preview rounding must contain four values.");
+      }
+      engraving.preview.pixelCornerRadius = finite(compact.p.q[0]);
+    } else {
+      engraving.preview.pixelCornerRadius = finite(compact.p.q);
+    }
+  }
   engraving.preview.engravingDepth = compact.p?.d ?? engraving.preview.engravingDepth;
   engraving.preview.slabThickness = compact.p?.s ?? engraving.preview.slabThickness;
   engraving.preview.curveTolerance = compact.p?.c ?? engraving.preview.curveTolerance;

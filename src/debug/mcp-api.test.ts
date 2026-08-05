@@ -110,16 +110,22 @@ describe("Geometry Engravings MCP API", () => {
     expect(useWorkspaceStore.getState().editorStatus).toBe("Updated Engraving 1.");
   });
 
-  it("updates normal-map controls through an engraving preview patch", async () => {
+  it("updates normal-map texture controls through an engraving preview patch", async () => {
     const api = createApi(storage, () => `snapshot-${nextSnapshot++}`);
     await api.handlers.update_engraving?.({
       engravingIndex: 0,
-      patch: { preview: { normalStrength: 2.25, normalRadius: 4, aoIntensity: 1.75 } },
+      patch: { preview: {
+        normalStrength: 2.25,
+        normalRadius: 4,
+        aoIntensity: 1.75,
+        pixelCornerRadius: 0.35,
+      } },
     });
     const previewSettings = activeEngraving(useWorkspaceStore.getState().document).preview;
     expect(previewSettings.normalStrength).toBe(2.25);
     expect(previewSettings.normalRadius).toBe(4);
     expect(previewSettings.aoIntensity).toBe(1.75);
+    expect(previewSettings.pixelCornerRadius).toBe(0.35);
   });
 
   it("forks and opens persistent library versions without exposing deletion", async () => {

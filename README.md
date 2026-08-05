@@ -11,7 +11,7 @@ Each locally saved document can contain multiple named engravings. Every engravi
 - Assign one of 2–32 normalized engraving depths; deeper shapes win where fills overlap.
 - Wrap shapes seamlessly across either tile edge and preview up to 8 × 8 repeats.
 - Inspect solid or wireframe geometry and reposition the preview's key light.
-- Switch the 3D preview between exact contour geometry and a tiled Lichen Stone surface with height-derived normals and cavity AO; Texture Scale controls every material channel together.
+- Switch the 3D preview between exact contour geometry and a tiled Lichen Stone surface with height-derived normals, cavity AO, and rounded logical texture pixels.
 - Add even-odd holes to the selected shape, transform shapes, and use undo/redo.
 - Copy and paste complete shapes with Ctrl/Cmd+C and Ctrl/Cmd+V; delete with Backspace or Delete.
 - Autosave a local document library with recents and editable titles, round-trip JSON documents, and export resolved grayscale SVG depth bands.
@@ -19,7 +19,7 @@ Each locally saved document can contain multiple named engravings. Every engravi
 
 The 3D preview unions contours at each depth threshold before triangulation. Its mesh density follows curve tolerance and contour complexity rather than the document's pixel area.
 
-Normal Map preview is a local WebGPU material test powered by `material-designer-runtime`. It keeps the slab silhouette flat, derives a stable tangent-space normal texture from fixed engraving texel differences, and combines it with the material graph's normal. Normal Strength controls shading intensity, Normal Radius controls the texel sampling distance and bevel width, AO Intensity controls the engraving's cavity darkening, Repeat tiles the engraving, and Texture Scale controls the material channels. Height-derived AO is multiplied with the graph's AO and applies bounded cavity modulation to the base color so it remains visible under direct lighting. Normal mip levels are renormalized and AO mips are area-averaged for stable minification. It does not use geometry displacement or parallax. Geometry remains the default mode, and no height/AO image export is added.
+Normal Map preview is a local WebGPU material test powered by `material-designer-runtime`. It keeps the engraving on a planar front cap, derives a stable tangent-space normal texture from fixed engraving texel differences, and combines it with the material graph's normal. Normal Strength controls shading intensity, Normal Radius controls the texel sampling distance, AO Intensity controls cavity darkening, Repeat tiles the engraving, and Texture Scale controls the material channels. Pixel Corner Radius rounds the convex and concave corners of merged logical grid cells from 0 to half a cell; the rectangular slab, SVG export, editor, and geometry preview remain unchanged. The engraving material stops at the flat front cap while the sides and back retain the base Lichen material. Height-derived AO is multiplied with the graph's AO and applies bounded cavity modulation to the base color so it remains visible under direct lighting. Normal mip levels are renormalized and AO mips are area-averaged for stable minification. It does not use geometry displacement or parallax. Geometry remains the default mode, and no height/AO image export is added.
 
 ## Document Export
 

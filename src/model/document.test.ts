@@ -15,7 +15,9 @@ import {
 
 describe("engraving document", () => {
   it("uses white for the surface and black for maximum depth", () => {
-    expect(createDocument().preview.slabThickness).toBe(2);
+    const defaults = createDocument();
+    expect(defaults.preview.slabThickness).toBe(2);
+    expect(defaults.preview.pixelCornerRadius).toBe(0);
     expect(createDocument().showGrid).toBe(true);
     expect(createDocument().invert).toBe(false);
     expect(depthGray(0, 3)).toBe(255);
@@ -107,6 +109,7 @@ describe("engraving document", () => {
     delete legacy.preview.normalStrength;
     delete legacy.preview.normalRadius;
     delete legacy.preview.aoIntensity;
+    delete legacy.preview.pixelCornerRadius;
     const parsed = parseDocument(JSON.stringify(legacy));
     expect(parsed.preview.wireframe).toBe(false);
     expect(parsed.preview.lightPosition).toEqual({ x: -8, y: -10, z: 18 });
@@ -115,8 +118,33 @@ describe("engraving document", () => {
     expect(parsed.preview.normalStrength).toBe(1);
     expect(parsed.preview.normalRadius).toBe(1);
     expect(parsed.preview.aoIntensity).toBe(1);
+    expect(parsed.preview.pixelCornerRadius).toBe(0);
     expect(parsed.showGrid).toBe(true);
     expect(parsed.invert).toBe(false);
+  });
+
+  it("migrates mistaken slab rounding settings into a bounded pixel radius", () => {
+    const legacy = createDocument() as unknown as {
+      preview: Record<string, unknown>;
+    };
+    delete legacy.preview.pixelCornerRadius;
+    legacy.preview.cornerRadius = 2.5;
+    legacy.preview.cornerSegments = 12;
+    legacy.preview.edgeBevel = 0.3;
+    legacy.preview.bevelSegments = 5;
+
+    const parsed = parseDocument(JSON.stringify(legacy));
+    expect(parsed.preview.pixelCornerRadius).toBe(0.5);
+    expect(parsed.preview).not.toHaveProperty("cornerRadius");
+    expect(parsed.preview).not.toHaveProperty("edgeBevel");
+  });
+
+  it("decodes legacy compact slab rounding as pixel radius", () => {
+    const parsed = parseEngravingDocument(JSON.stringify({
+      v: 4,
+      e: [{ s: [16, 16], p: { q: [0.3, 8, 0.2, 3] } }],
+    }));
+    expect(parsed.engravings[0]!.preview.pixelCornerRadius).toBe(0.3);
   });
 
   it("round-trips named multi-engraving v4 documents", () => {
@@ -166,6 +194,7 @@ describe("engraving document", () => {
     engraving.preview.normalStrength = 1.75;
     engraving.preview.normalRadius = 3;
     engraving.preview.aoIntensity = 1.5;
+    engraving.preview.pixelCornerRadius = 0.35;
     const hole = makeContour([[1, 1], [2, 1], [1, 2]]);
     engraving.shapes = [
       { type: "rectangle", level: 1, transform: [1, 0, 0, 1, 2, 3], holes: [hole], x: 0, y: 0, width: 4, height: 4 },

@@ -15,6 +15,8 @@ import {
   type HeightMaterialOptions,
   type HeightMaterialTextures,
 } from "./height-map-material";
+import { PreviewCameraFitTracker } from "./preview-camera-fit";
+import { createPreviewSlabGeometry } from "./preview-slab-geometry";
 import type { EngravingDocumentV1, MeshPayload } from "../model/types";
 
 interface WorkerResponse {
@@ -79,6 +81,7 @@ export class EngravingPreview {
   private updateTimer = 0;
   private geometrySignature = "";
   private documentId = "";
+  private readonly cameraFitTracker = new PreviewCameraFitTracker();
   private engravingDepth = 1;
   private renderMode: "geometry" | "heightMap" = "geometry";
   private materialRuntime: MaterialGraphRuntime | null = null;
@@ -182,6 +185,7 @@ export class EngravingPreview {
       normalStrength: document.preview.normalStrength,
       normalRadius: document.preview.normalRadius,
       aoIntensity: document.preview.aoIntensity,
+      pixelCornerRadius: document.preview.pixelCornerRadius,
       slabThickness: document.preview.slabThickness,
       curveTolerance: document.preview.curveTolerance,
       renderMode: document.preview.renderMode,
@@ -314,7 +318,7 @@ export class EngravingPreview {
       this.heightTextures = textures;
       this.heightMaterialOptions = options;
 
-      const geometry = new THREE.BoxGeometry(
+      const geometry = createPreviewSlabGeometry(
         surfaceWidth,
         surfaceHeight,
         document.preview.slabThickness,
@@ -324,14 +328,14 @@ export class EngravingPreview {
       const vertexAo = new Float32Array(geometry.getAttribute("position").count);
       vertexAo.fill(1);
       geometry.setAttribute("vertexAo", new THREE.BufferAttribute(vertexAo, 1));
-      const sideMaterials = [sideMaterial, sideMaterial, sideMaterial, sideMaterial, frontMaterial, sideMaterial];
+      const fitCamera = this.cameraFitTracker.shouldFit(this.documentId);
       this.clearMesh();
-      this.mesh = new THREE.Mesh(geometry, sideMaterials);
+      this.mesh = new THREE.Mesh(geometry, [frontMaterial, sideMaterial]);
       this.mesh.castShadow = true;
       this.mesh.receiveShadow = true;
       this.mesh.userData.documentId = this.documentId;
       this.scene.add(this.mesh);
-      this.fitMesh(geometry, true);
+      this.fitMesh(geometry, fitCamera);
 
       this.latestAppliedRevision = revision;
       this.stats.classList.remove("error");
@@ -342,7 +346,9 @@ export class EngravingPreview {
         state: "ready",
         mode: "heightMap",
         mapResolution: { width: payload.width, height: payload.heightPx },
-        triangles: geometry.getIndex()?.count ? geometry.getIndex()!.count / 3 : 0,
+        triangles: geometry.getIndex()?.count
+          ? geometry.getIndex()!.count / 3
+          : geometry.getAttribute("position").count / 3,
         vertices: geometry.getAttribute("position").count,
       };
       this.resolveReadyWaiters(revision);
@@ -387,7 +393,7 @@ export class EngravingPreview {
     this.runtimeRebuiltDisposer = runtime.surface.onRebuilt(() => {
       if (this.renderMode !== "heightMap" || !this.heightTextures || !this.heightMaterialOptions || !this.mesh) return;
       const frontMaterial = applyHeightMapMaterial(runtime, this.heightTextures, this.heightMaterialOptions);
-      if (Array.isArray(this.mesh.material)) this.mesh.material[4] = frontMaterial;
+      if (Array.isArray(this.mesh.material)) this.mesh.material[0] = frontMaterial;
       else this.mesh.material = frontMaterial;
     });
     return runtime;
@@ -404,6 +410,7 @@ export class EngravingPreview {
       shapes: document.shapes,
       curveTolerance: document.preview.curveTolerance,
       normalRadius: document.preview.normalRadius,
+      pixelCornerRadius: document.preview.pixelCornerRadius,
     });
     if (signature === this.heightFieldSignature) {
       if (this.heightFieldPayload) return Promise.resolve(this.heightFieldPayload);
@@ -505,11 +512,8 @@ export class EngravingPreview {
       this.wireframe.geometry = wireframeGeometry;
     }
     this.wireframe.visible = this.wireframeEnabled;
-    if (this.mesh && this.mesh.userData.documentId !== this.documentId) {
-      this.mesh.userData.hasFitCamera = false;
-      this.mesh.userData.documentId = this.documentId;
-    }
-    this.fitMesh(geometry, !this.mesh.userData.hasFitCamera);
+    this.mesh.userData.documentId = this.documentId;
+    this.fitMesh(geometry, this.cameraFitTracker.shouldFit(this.documentId));
     this.stats.textContent = `${response.payload.vertices.toLocaleString()} vertices · ${response.payload.triangles.toLocaleString()} triangles`;
     this.previewStatus = {
       appliedRevision: response.revision,
@@ -549,7 +553,6 @@ export class EngravingPreview {
     this.controls.target.set(0, 0, 0);
     this.fitShadowCamera(radius);
     if (fitCamera) this.fitCamera(radius);
-    this.mesh.userData.hasFitCamera = true;
   }
 
   private async captureWithCamera(camera: THREE.PerspectiveCamera, requestedSize: number): Promise<HTMLCanvasElement> {
@@ -624,6 +627,7 @@ export class EngravingPreview {
     this.camera.updateProjectionMatrix();
     this.controls.target.set(0, 0, 0);
     this.controls.update();
+    this.cameraFitTracker.markFitted(this.documentId);
   }
 
   private resize(): void {

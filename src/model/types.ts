@@ -55,6 +55,7 @@ export interface PreviewSettings {
   normalStrength: number;
   normalRadius: number;
   aoIntensity: number;
+  pixelCornerRadius: number;
   repeatX: number;
   repeatY: number;
   engravingDepth: number;
@@ -111,6 +112,7 @@ export interface CompactEngravingV4 {
     n?: number;
     b?: number;
     o?: number;
+    q?: number | [number, number, number, number];
     r?: [number, number];
     d?: number;
     s?: number;
