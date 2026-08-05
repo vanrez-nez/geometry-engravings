@@ -99,18 +99,17 @@ function buildAmbientOcclusionMipmaps(
     const data = new Uint8Array(nextWidth * nextHeight);
     for (let y = 0; y < nextHeight; y += 1) {
       for (let x = 0; x < nextWidth; x += 1) {
-        let leastOccluded = 0;
+        let occlusionSum = 0;
+        let sampleCount = 0;
         for (let offsetY = 0; offsetY < 2; offsetY += 1) {
           for (let offsetX = 0; offsetX < 2; offsetX += 1) {
             const sourceX = Math.min(previous.width - 1, x * 2 + offsetX);
             const sourceY = Math.min(previous.height - 1, y * 2 + offsetY);
-            leastOccluded = Math.max(
-              leastOccluded,
-              previous.data[sourceY * previous.width + sourceX]!,
-            );
+            occlusionSum += previous.data[sourceY * previous.width + sourceX]!;
+            sampleCount += 1;
           }
         }
-        data[y * nextWidth + x] = leastOccluded;
+        data[y * nextWidth + x] = Math.round(occlusionSum / sampleCount);
       }
     }
     previous = { data, height: nextHeight, width: nextWidth };

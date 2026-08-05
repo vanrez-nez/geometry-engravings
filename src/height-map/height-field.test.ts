@@ -18,6 +18,7 @@ describe("height-field derived maps", () => {
     const ambientOcclusion = maps.ambientOcclusionMipmaps[0]!.data;
     expect(ambientOcclusion[4]).toBeLessThan(ambientOcclusion[0]!);
     expect(ambientOcclusion[4]).toBe(46);
+    expect(maps.ambientOcclusionMipmaps[1]!.data[0]).toBe(203);
     expect(deriveSurfaceMaps(height, 3, 3)).toEqual(maps);
   });
 

@@ -18,6 +18,8 @@ import type { SurfaceMapMipLevel } from "@/height-map/surface-maps";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type NodeValue = any;
 
+const AO_COLOR_INFLUENCE = 0.35;
+
 export interface HeightMaterialOptions {
   aoIntensity: number;
   normalStrength: number;
@@ -54,9 +56,17 @@ export function applyHeightMapMaterial(
     runtime.surface.getChannelTexture(name)
   );
   const sample = (map: THREE.Texture) => texture(map, materialUv);
+  const engravingAo = float(1).sub(
+    float(1)
+      .sub(texture(textures.ambientOcclusion, engravingUv).r)
+      .mul(float(Math.max(0, options.aoIntensity))),
+  ).saturate();
+  const cavityColor = float(1).sub(
+    float(1).sub(engravingAo).mul(AO_COLOR_INFLUENCE),
+  );
 
   const baseColor = channel("baseColor");
-  material.colorNode = baseColor ? sample(baseColor).rgb : null;
+  material.colorNode = baseColor ? sample(baseColor).rgb.mul(cavityColor) : null;
 
   const roughness = channel("roughness");
   if ("roughnessNode" in material) material.roughnessNode = roughness ? sample(roughness).r : null;
@@ -80,11 +90,6 @@ export function applyHeightMapMaterial(
     : engravingNormal;
   material.normalNode = normalMap(combinedNormal.mul(0.5).add(0.5));
 
-  const engravingAo = float(1).sub(
-    float(1)
-      .sub(texture(textures.ambientOcclusion, engravingUv).r)
-      .mul(float(Math.max(0, options.aoIntensity))),
-  ).saturate();
   const materialAo = channel("ambientOcclusion");
   if ("aoNode" in material) {
     const graphAo = materialAo ? sample(materialAo).r : float(1);
